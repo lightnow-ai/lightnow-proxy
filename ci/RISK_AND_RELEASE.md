@@ -6,9 +6,9 @@ remain unchanged. FeatureStack baseline integration and Kargo native acceptance
 continue to consume those immutable tested distributions.
 
 Every selected Python version executes the entire source suite. Documentation
-changes select Python 3.12, ordinary Python changes select 3.11 and 3.12, and
-security/configuration/runtime/dependency/build/CI changes select all three
-supported versions. Unknown paths and main builds select all three. This reduces
+changes select the container runtime, Python 3.15. Ordinary Python changes
+select 3.11 and 3.15. Security, configuration, runtime, dependency, build and CI
+changes, unknown paths and main builds select 3.11, 3.12, 3.13 and 3.15. This reduces
 compatibility duplication without weakening the principal source suite.
 
 Pytest's public collection hook records native node IDs in independent JUnit.
