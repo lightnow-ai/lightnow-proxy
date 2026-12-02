@@ -23,13 +23,28 @@
     },
     {
       "description": [
-        "Keep the published runtime on Python 3.12 and require human review for runtime updates."
+        "Keep the runtime on the qualified Python 3.15 line and require review for version updates."
       ],
       "matchDepNames": [
         "python"
       ],
-      "allowedVersions": "<3.13",
+      "allowedVersions": "<3.16",
       "automerge": false
+    },
+    {
+      "description": [
+        "Keep the supported Python floor as a manually maintained package contract."
+      ],
+      "matchManagers": [
+        "pep621"
+      ],
+      "matchDepTypes": [
+        "requires-python"
+      ],
+      "matchDepNames": [
+        "python"
+      ],
+      "enabled": false
     },
     {
       "description": [
@@ -53,7 +68,7 @@
     },
     {
       "description": [
-        "Merge immutable Python 3.12 digest refreshes after repository checks pass; runtime version upgrades remain reviewed."
+        "Merge immutable Python 3.15 digest refreshes after repository checks pass; runtime version upgrades remain reviewed."
       ],
       "matchDatasources": [
         "docker"
