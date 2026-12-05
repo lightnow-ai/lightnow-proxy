@@ -41,6 +41,14 @@
       "automerge": false
     },
     {
+      "description": ["Merge tested setup-uv patches in the read-only PR test workflow."],
+      "matchManagers": ["github-actions"],
+      "matchFileNames": [".github/workflows/ci.yml"],
+      "matchPackageNames": ["astral-sh/setup-uv"],
+      "matchUpdateTypes": ["patch"],
+      "automerge": true
+    },
+    {
       "description": [
         "Keep JWT authentication library updates independently reviewable."
       ],
