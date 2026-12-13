@@ -29,3 +29,12 @@ Proxy Jenkins separately builds its actual runtime Docker image and executes
 its installed entry point smoke. Source pytest belongs to Actions; it previously
 copied source into the runtime image and installed a separate dev environment,
 so that duplicate suite did not validate the installed image distribution.
+
+Before building that image, Jenkins archives `checkout-source-v1.json` with
+`schemaVersion: 1`, `repository`, native `jobFullName` and integer `buildNumber`,
+plus the actual Git `revision` and ordered `parents`. It records the checkout's
+commit object, including a locally created merge, rather than a current remote
+merge reference. The receipt is written and archived in an owned Jenkins
+temporary subdirectory outside the Docker context and removed afterwards.
+Only builds that publish this artifact provide this parent evidence; historical
+builds without it remain unverified.

@@ -11,6 +11,22 @@ pipeline {
                 stage('Prepare validation image') {
                     steps {
                         script {
+                            def checkout = sh(script: "git show --no-patch --format='%H %P' HEAD", returnStdout: true).trim().tokenize()
+                            dir("${pwd(tmp: true)}/checkout-source-v1") {
+                                try {
+                                    writeJSON file: 'checkout-source-v1.json', json: [
+                                        schemaVersion: 1,
+                                        repository: 'lightnow-ai/lightnow-proxy',
+                                        jobFullName: env.JOB_NAME,
+                                        buildNumber: env.BUILD_NUMBER.toInteger(),
+                                        revision: checkout.first(),
+                                        parents: checkout.drop(1),
+                                    ]
+                                    archiveArtifacts artifacts: 'checkout-source-v1.json', fingerprint: true
+                                } finally {
+                                    deleteDir()
+                                }
+                            }
                             env.VALIDATION_IMAGE = "lightnow-proxy:ci-${env.BUILD_TAG.replaceAll(/[^A-Za-z0-9_.-]/, '-').take(96)}"
                         }
                     }
