@@ -45,12 +45,14 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.26"
 
       - name: Lint
-        run: uv run --extra dev ruff check src tests examples
+        run: uv run --locked --extra dev ruff check src tests examples
 
       - name: Test
-        run: uv run --extra dev python -m pytest -q -p ci.pytest_inventory --junitxml=test-reports/junit.xml -o junit_family=xunit1 --alluredir=test-reports/allure-results
+        run: uv run --locked --extra dev python -m pytest -q -p ci.pytest_inventory --junitxml=test-reports/junit.xml -o junit_family=xunit1 --alluredir=test-reports/allure-results
 
       - name: Verify complete native testcase inventory
         if: always()
@@ -90,10 +92,21 @@ jobs:
             test-reports/planned-pytest.json
           if-no-files-found: error
 
+  release-resolver:
+    name: Native release resolver contract
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Verify the release resolver under its candidate action runtime
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            await require('./ci/test-release-reuse.cjs')({ github, context, core });
+
   package:
     name: Package
     runs-on: ubuntu-latest
-    needs: test
+    needs: [test, release-resolver]
 
     steps:
       - name: Checkout

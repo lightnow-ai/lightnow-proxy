@@ -73,6 +73,45 @@
         "digest"
       ],
       "automerge": true
+    },
+    {
+      "description": [
+        "Merge only root uv lock maintenance after locked Python compatibility tests and the installed runtime smoke."
+      ],
+      "matchManagers": [
+        "pep621"
+      ],
+      "matchFileNames": [
+        "pyproject.toml"
+      ],
+      "matchUpdateTypes": [
+        "lockFileMaintenance"
+      ],
+      "automerge": true
+    },
+    {
+      "description": [
+        "The release artifact resolver is exercised under the exact github-script 9.0.0 action on normal source CI."
+      ],
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDatasources": [
+        "github-tags"
+      ],
+      "matchFileNames": [
+        ".github/workflows/release.yml"
+      ],
+      "matchPackageNames": [
+        "actions/github-script"
+      ],
+      "matchCurrentVersion": "/^v?8(?:\\.|$)/",
+      "matchJsonata": ["newDigest = '3a2844b7e9c422d3c10d287c895573f7108da1b3'"],
+      "matchNewValue": "/^v?9(?:\\.0(?:\\.0)?)?$/",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "automerge": true
     }
   ],
   "platformAutomerge": false,

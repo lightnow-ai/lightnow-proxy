@@ -11,6 +11,20 @@ security/configuration/runtime/dependency/build/CI changes select all three
 supported versions. Unknown paths and main builds select all three. This reduces
 compatibility duplication without weakening the principal source suite.
 
+All selected source suites use `uv run --locked` with uv 0.11.26. The runtime
+Docker image uses the same committed lock with `uv sync --locked --no-dev
+--no-editable` and the official digest-pinned uv binary. It keeps the installed
+entry point, Tini and non-root identity; a lock update cannot silently resolve a
+different environment for the image. Runtime startup still belongs to Jenkins.
+
+The release resolver's existing fixtures additionally run under the exact
+github-script 9.0.0 action in normal source CI, without release permissions or
+real API calls. The action supplies native Octokit/context/core; the fixture
+replaces only the workflow-run response and checks the same exact-source
+success/wait/failure cases. Package publication waits for this contract too.
+Only this tested 8-to-9.0.0 release-action update and root uv lock maintenance
+gain automerge; all other existing review boundaries remain.
+
 Pytest's public collection hook records native node IDs in independent JUnit.
 Collection and execution must match exactly; the current reviewed skip baseline
 is empty. Native Allure 3.33 gates zero failed/broken cases and requires the
