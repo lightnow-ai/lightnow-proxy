@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.12.4](https://github.com/lightnow-ai/lightnow-proxy/compare/v1.12.3...v1.12.4) (2026-12-14)
+
+
+### Bug Fixes
+
+* **ci:** archive native checkout parent provenance ([5079007](https://github.com/lightnow-ai/lightnow-proxy/commit/50790075e9d248bf34f561e51e8f4fddd2ad8875))
+* **ci:** archive native checkout parent provenance ([af4e90b](https://github.com/lightnow-ai/lightnow-proxy/commit/af4e90bfc3e51eeafb6a331d67c66721bb0e1b68))
+* **ci:** archive native checkout parent provenance ([#119](https://github.com/lightnow-ai/lightnow-proxy/issues/119)) ([5079007](https://github.com/lightnow-ai/lightnow-proxy/commit/50790075e9d248bf34f561e51e8f4fddd2ad8875))
+* **ci:** load inventory plugin through Python module runner ([22fe434](https://github.com/lightnow-ai/lightnow-proxy/commit/22fe434364849b741ef11a13c7de9eca55d159cc))
+* **ci:** qualify locked Proxy environments and release resolver ([#120](https://github.com/lightnow-ai/lightnow-proxy/issues/120)) ([7b02657](https://github.com/lightnow-ai/lightnow-proxy/commit/7b0265716eae11615c481a5e72f28b3444f1a3c9))
+
 ## [1.12.3](https://github.com/lightnow-ai/lightnow-proxy/compare/v1.12.2...v1.12.3) (2026-11-12)
 
 
