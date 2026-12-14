@@ -4,26 +4,27 @@ FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1 \
-    UV_SYSTEM_PIP=1
+    PIP_NO_CACHE_DIR=1
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates \
       tini \
     && rm -rf /var/lib/apt/lists/*
 
-RUN pip install --no-cache-dir uv
+COPY --from=ghcr.io/astral-sh/uv:0.11.26@sha256:3d868e555f8f1dbc324afa005066cd11e1053fc4743b9808ca8025283e65efa5 /uv /usr/local/bin/uv
 
 WORKDIR /app
 RUN useradd -m -u 10001 -s /usr/sbin/nologin appuser
 
 FROM base AS runtime
 
-COPY pyproject.toml README.md ./
+COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
 COPY config.example.yaml ./
 
-RUN uv pip install --system .
+RUN uv sync --locked --no-dev --no-editable
+
+ENV PATH="/app/.venv/bin:$PATH"
 
 USER appuser
 EXPOSE 8080

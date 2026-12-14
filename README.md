@@ -173,6 +173,18 @@ uv run --locked --extra dev ruff check src tests examples
 uv run --locked --extra dev pytest -q
 ```
 
+CI and the runtime image use uv 0.11.26 with the committed `uv.lock`; locked
+commands fail if project metadata would require a new resolution. The image
+uses the official digest-pinned uv binary and a non-editable `/app/.venv`
+installation. Its non-root user and Tini entry point are preserved.
+
+Root uv lock maintenance may automerge after the complete selected Python
+compatibility suites and installed runtime smoke pass. Other dependency review
+rules remain unchanged. The exact release `actions/github-script` 8-to-9.0.0
+update is also qualified: normal source CI runs the existing resolver fixtures
+under that action with native Octokit/context/core objects and local API
+responses. Other release actions and newer action versions retain review.
+
 See the [contribution guidelines](https://github.com/lightnow-ai/.github/blob/main/CONTRIBUTING.md)
 and [release guide](https://github.com/lightnow-ai/lightnow-proxy/blob/main/docs/release.md).
 
