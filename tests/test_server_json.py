@@ -35,7 +35,12 @@ def test_registry_listing_matches_package_release() -> None:
 
 def test_registry_listing_requires_a_real_lightnow_profile() -> None:
     listing = load_listing()
-    package_arguments = listing["packages"][0]["packageArguments"]
+    package = listing["packages"][0]
+    assert package["runtimeArguments"] == [{"type": "named", "name": "--from", "isRequired": True}]
+    assert package["packageArguments"][:3] == [
+        {"type": "positional", "value": v} for v in ("lightnow", "proxy", "run")
+    ]
+    package_arguments = package["packageArguments"][3:]
     config_argument = next(argument for argument in package_arguments if argument["name"] == "--config")
     transport_argument = next(argument for argument in package_arguments if argument["name"] == "--transport")
 
@@ -51,9 +56,9 @@ def test_registry_listing_is_human_facing_and_contains_no_fixture_tools() -> Non
     listing = load_listing()
     serialized = json.dumps(listing).lower()
 
-    assert listing["title"] == "LightNow MCP Proxy"
+    assert listing["title"] == "LightNow Proxy"
     assert listing["description"] == (
-        "Connect your AI clients to your MCP servers—securely managed in one place."
+        "Connect your AI client to the MCP tools in your LightNow Runtime profile."
     )
     assert 1 <= len(listing["description"]) <= 100
     assert "echo__echo" not in serialized

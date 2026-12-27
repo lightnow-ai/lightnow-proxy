@@ -8,6 +8,7 @@ import hashlib
 import json
 import logging
 import os
+from lightnow_proxy.private_files import check_windows, protect_open_file
 from pathlib import Path
 import tempfile
 from time import monotonic, time
@@ -28,6 +29,10 @@ from lightnow_proxy.config import RegistryApiConfig, RuntimeUpstreamConfig, Upst
 from lightnow_proxy.discovery_contributions import sanitized_setup_preview
 from lightnow_proxy.runtime_secrets import RuntimeSecretResolver
 from lightnow_proxy.upstream import ToolInventory
+from lightnow_proxy.mcp_content import (
+    MCP_CONTENT_CAPABILITY, McpContentContext, McpInspectionUnavailable, initialize_inspection,
+    parse_content_inspection,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +107,8 @@ class CliSession:
     @classmethod
     def load(cls, path: Path) -> "CliSession":
         try:
+            check_windows(path.parent, directory=True)
+            check_windows(path)
             raw = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError as exc:
             raise RegistryApiError("LightNow CLI session not found. Run `lightnow login` first.") from exc
@@ -177,7 +184,10 @@ class CliSession:
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        path.parent.chmod(0o700)
+        check_windows(path.parent, directory=True)
+        check_windows(path)
+        if os.name != "nt":
+            path.parent.chmod(0o700)
         fd, raw_tmp_path = tempfile.mkstemp(
             prefix=f".{path.name}.",
             suffix=".tmp",
@@ -187,13 +197,14 @@ class CliSession:
         tmp_path = Path(raw_tmp_path)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                os.fchmod(handle.fileno(), 0o600)
+                protect_open_file(handle.fileno(), tmp_path)
                 json.dump(self.raw, handle, indent=2)
                 handle.write("\n")
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(tmp_path, path)
-            path.chmod(0o600)
+            if os.name != "nt":
+                path.chmod(0o600)
         except Exception:
             try:
                 tmp_path.unlink()
@@ -303,6 +314,97 @@ async def refresh_cli_session(
     )
 
 
+def validate_cli_session_binding(
+    session: CliSession, *, expected_issuer: str | None, expected_subject: str | None,
+) -> None:
+    claims = session.token_claims()
+    token_issuer = claims.get("iss")
+    token_subject = claims.get("sub")
+
+    if expected_issuer and session.issuer.rstrip("/") != expected_issuer.rstrip("/"):
+        raise RegistryApiError(
+            "LightNow session issuer does not match this proxy connection "
+            f"(expected {expected_issuer}, got {session.issuer}). Re-sync this connection."
+        )
+    if expected_issuer and (
+        not isinstance(token_issuer, str) or token_issuer.rstrip("/") != expected_issuer.rstrip("/")
+    ):
+        raise RegistryApiError(
+            "LightNow access token issuer does not match this proxy connection. "
+            "Log in to the expected environment and re-sync this connection."
+        )
+    if expected_subject and token_subject != expected_subject:
+        raise RegistryApiError(
+            "LightNow access token account does not match this proxy connection. "
+            "Activate the intended account and re-sync this connection."
+        )
+    if session.subject and token_subject != session.subject:
+        raise RegistryApiError("LightNow session metadata does not match its access token subject")
+
+
+async def load_cli_session(
+    path: Path,
+    timeout_seconds: float,
+    *,
+    validate: Callable[[CliSession], None],
+    verify: str | bool = True,
+    refresh_tokens: bool = True,
+    rejected_access_token: str | None = None,
+    refresh: Callable[..., Awaitable[CliSession]] | None = None,
+) -> CliSession:
+    """Share the existing read/refresh/write lock across CLI and MCP processes.
+
+    Callers retain their existing OIDC transport and binding checks. A rejected
+    token is refreshed only if the locked file still contains that exact token.
+    No caller can persist an older rotating refresh token after the lock ends.
+    """
+    def needs_refresh(session: CliSession) -> bool:
+        return session.access_token_expired() or (
+            rejected_access_token is not None and session.access_token == rejected_access_token
+        )
+
+    session = CliSession.load(path)
+    validate(session)
+    if refresh_tokens and needs_refresh(session):
+        lock = _cli_session_file_lock(path, timeout_seconds)
+        logger.info("waiting for CLI session refresh lock")
+        try:
+            await _acquire_file_lock(lock)
+        except FileLockTimeout as exc:
+            logger.warning("timed out waiting for CLI session refresh lock")
+            raise RegistryApiError(
+                "Timed out waiting for another LightNow process to refresh the CLI session."
+            ) from exc
+        except asyncio.CancelledError:
+            logger.info("cancelled while waiting for CLI session refresh lock")
+            raise
+        try:
+            session = CliSession.load(path)
+            validate(session)
+            if needs_refresh(session):
+                logger.info("refreshing expired CLI session")
+                try:
+                    session = await (refresh or refresh_cli_session)(
+                        session,
+                        timeout_seconds,
+                        verify=verify,
+                    )
+                except asyncio.CancelledError:
+                    logger.info("CLI session refresh cancelled")
+                    raise
+                except Exception as exc:
+                    logger.warning("CLI session refresh failed: %s", type(exc).__name__)
+                    raise
+                validate(session)
+                session.save(path)
+                logger.info("CLI session refresh completed")
+            else:
+                logger.info("using CLI session refreshed by another process")
+        finally:
+            await _release_file_lock(lock)
+    return session
+
+
 class RegistryApiClient:
     def __init__(
         self,
@@ -311,11 +413,13 @@ class RegistryApiClient:
         *,
         runtime_files_connection_id: str | None = None,
         report_receipt_observer: Callable[[ManagedRuntime], Awaitable[None]] | None = None,
+        enable_content_inspection: bool = False,
     ):
         self.config = config
         self.runtime_secret_resolver = runtime_secret_resolver
         self.runtime_files_connection_id = runtime_files_connection_id
         self.report_receipt_observer = report_receipt_observer
+        self.content_inspection_enabled = enable_content_inspection
         self._access_token: str | None = None
         self._access_token_deadline = 0.0
         self._client_credentials_key: str | None = None
@@ -481,7 +585,9 @@ class RegistryApiClient:
             item.mkdir(mode=0o700, parents=True, exist_ok=True)
             if item.is_symlink() or not item.is_dir():
                 raise RegistryApiError("INVALID_DISCOVERY_LOCK_DIRECTORY")
-            item.chmod(0o700)
+            check_windows(item, directory=True)
+            if os.name != "nt":
+                item.chmod(0o700)
         identity = json.dumps([str(self.config.base_url).rstrip("/"), str(managed.actor_id), str(managed.owner_id),
                                str(managed.runtime_client_id), str(managed.assignment_id)])
         key = hashlib.sha256(identity.encode("utf-8")).hexdigest()
@@ -524,6 +630,7 @@ class RegistryApiClient:
     async def authorize_inventory(
         self, managed: ManagedRuntime, inventory: ToolInventory, original_tool_name: str | None = None,
         *, observed: Callable[[str], None] | None = None, reported: Callable[[str], None] | None = None,
+        inspected: Callable[[McpContentContext], None] | None = None,
     ) -> set[str]:
         async with self.discovery_scope(managed):
             managed.assert_current()
@@ -541,13 +648,16 @@ class RegistryApiClient:
                     etag = response.headers["ETag"]
                 except (KeyError, TypeError, ValueError):
                     raise RegistryApiError("INVALID_DISCOVERY_RESPONSE") from None
-            return await self.report_inventory(managed, inventory, attempt_id, etag, original_tool_name, observed=observed, reported=reported)
+            return await self.report_inventory(managed, inventory, attempt_id, etag, original_tool_name,
+                                               observed=observed, reported=reported, inspected=inspected)
 
     async def report_discovery(
         self, managed: ManagedRuntime, attempt_id: str, etag: str, report: dict[str, Any],
     ) -> dict[str, Any]:
         managed.assert_current()
         headers = await self._authorization_headers()
+        headers["X-LightNow-Runtime-Capabilities"] = ",".join(self.runtime_capabilities())
+        headers["X-LightNow-Runtime-Client"] = str(managed.runtime_client_id)
         url = self._api_url(f"/integrations/connections/{managed.connection_id}/tool-discoveries/{UUID(attempt_id)}")
         async with self._http_client() as client:
             response = await client.put(url, headers={**headers, "If-Match": etag}, json={**report, "context_proof": managed.context_proof})
@@ -562,6 +672,7 @@ class RegistryApiClient:
         self, managed: ManagedRuntime, inventory: ToolInventory, attempt_id: str, etag: str,
         original_tool_name: str | None = None, *, observed: Callable[[str], None] | None = None,
         reported: Callable[[str], None] | None = None,
+        inspected: Callable[[McpContentContext], None] | None = None,
         prepare_contribution: bool = False, contribution_template: Any = None, contribution_inputs: Any = None,
     ) -> set[str]:
         report = {"status": "complete", "page_count": inventory.page_count, "duration_ms": inventory.duration_ms,
@@ -599,6 +710,14 @@ class RegistryApiClient:
                 raise ManagedToolDenied(reason)
             if proof is not None and reported is not None:
                 reported(proof)
+            if inspected is not None:
+                try:
+                    context = parse_content_inspection(authorization.get("content_inspection"))
+                    if context.required and (not self.content_inspection_enabled or proof is None):
+                        raise McpInspectionUnavailable()
+                except McpInspectionUnavailable:
+                    raise RegistryApiError("MCP_INSPECTION_UNAVAILABLE") from None
+                inspected(context)
         managed.assert_current()
         return allowed
 
@@ -640,6 +759,9 @@ class RegistryApiClient:
 
     def runtime_capabilities(self) -> list[str]:
         capabilities = [MANAGED_CAPABILITY]
+        if self.content_inspection_enabled:
+            _, verified = initialize_inspection()
+            capabilities.extend((MCP_CONTENT_CAPABILITY, *verified))
         if self.runtime_secret_resolver is not None:
             capabilities.append(VERSIONED_READ_CAPABILITY)
         if self.secret_worker is not None and self.secret_worker.active:
@@ -702,6 +824,68 @@ class RegistryApiClient:
         if not isinstance(result, dict) or "data" not in result:
             raise RegistryApiError("INVALID_SECRET_OPERATION_RESPONSE")
         return result
+
+    async def native_client_management(
+        self, method: str, path: str, *, payload: dict[str, Any] | None = None, etag: str | None = None,
+    ) -> tuple[dict[str, Any], str | None]:
+        """Ordinary named-session management only; never use an AI gateway key."""
+        if not self.config.use_cli_session or not self.config.cli_session_path:
+            raise RegistryApiError("NAMED_CLI_SESSION_REQUIRED")
+        headers = await self._authorization_headers()
+        if etag is not None:
+            headers["If-Match"] = etag
+        async with self._http_client() as client:
+            response = await client.request(method, self._api_url(path), headers=headers, json=payload)
+        if response.status_code >= 400:
+            # Neither provider response bodies nor one-time key material belong
+            # in an exception, log, diagnostic or ordinary CLI output.
+            raise RegistryApiError(f"NATIVE_MANAGEMENT_HTTP_{response.status_code}")
+        if method == "DELETE" and response.status_code == 204:
+            return {}, response.headers.get("etag")
+        try:
+            value = response.json()
+        except ValueError:
+            raise RegistryApiError("INVALID_NATIVE_MANAGEMENT_RESPONSE") from None
+        if not isinstance(value, dict):
+            raise RegistryApiError("INVALID_NATIVE_MANAGEMENT_RESPONSE")
+        return value, response.headers.get("etag")
+
+    async def register_native_device_client(
+        self, installation_id: str, client_instance_id: str, *, hostname: str, platform: str, name: str,
+    ) -> dict[str, Any]:
+        # Same existing registration endpoint and binding slot. No MCP profile
+        # lookup, runner claim, capability, attach operation or presence lease.
+        installation, client = str(UUID(installation_id)), str(UUID(client_instance_id))
+        value, _ = await self.native_client_management(
+            "PUT", f"/integrations/devices/{installation}/clients/{client}",
+            payload={"device": {"reported_hostname": hostname, "platform": platform},
+                     "client": {"name": name, "profile": "default"}},
+        )
+        return value
+
+    async def native_device_name(self, device_id: str, name: str) -> dict[str, Any]:
+        value, _ = await self.native_client_management(
+            "PATCH", f"/integrations/devices/{UUID(device_id)}", payload={"display_name": name},
+        )
+        return value
+
+    async def ai_client_credential(
+        self, method: str, device_id: str, runtime_client_id: str, *, etag: str | None = None,
+        expires_at: str | None = None,
+    ) -> tuple[dict[str, Any], str]:
+        if method not in {"GET", "PUT", "DELETE"} or (method != "GET" and etag is None):
+            raise RegistryApiError("INVALID_AI_CREDENTIAL_OPERATION")
+        if (method == "PUT") != (expires_at is not None):
+            raise RegistryApiError("INVALID_AI_CREDENTIAL_OPERATION")
+        value, response_etag = await self.native_client_management(
+            method, f"/integrations/devices/{UUID(device_id)}/clients/{UUID(runtime_client_id)}/ai-gateway-credential",
+            payload={"expires_at": expires_at} if method == "PUT" else None, etag=etag,
+        )
+        if (not isinstance(response_etag, str) or not 2 <= len(response_etag) <= 256
+                or not response_etag.startswith('"') or not response_etag.endswith('"')
+                or any(ord(char) < 33 or ord(char) > 126 for char in response_etag)):
+            raise RegistryApiError("INVALID_AI_CREDENTIAL_ETAG")
+        return value, response_etag
 
     async def post_device_heartbeat(
         self,
@@ -991,89 +1175,39 @@ class RegistryApiClient:
 
     async def _authorization_headers(self) -> dict[str, str]:
         if self.config.use_cli_session:
-            session = await self._cli_session()
-            headers = {"Authorization": f"Bearer {session.access_token}"}
-            tenant_id = self.config.cli_tenant_id or session.tenant_id
-            if tenant_id:
-                headers["X-Tenant"] = tenant_id
-            return headers
+            return await self.cli_authorization_headers()
 
         token = await self._client_credentials_token()
         if token is None:
             return {}
         return {"Authorization": f"Bearer {token}"}
 
+    async def cli_authorization_headers(self) -> dict[str, str]:
+        if not self.config.use_cli_session:
+            raise RegistryApiError("LightNow CLI session required")
+        session = await self._cli_session()
+        headers = {"Authorization": f"Bearer {session.access_token}"}
+        tenant_id = self.config.cli_tenant_id or session.tenant_id
+        if tenant_id:
+            headers["X-Tenant"] = tenant_id
+        return headers
+
     async def _cli_session(self, *, refresh_tokens: bool = True) -> "CliSession":
         configured_path = self.config.cli_session_path or self.config.cli_config_path
-        path = Path(os.path.expanduser(configured_path))
-        session = CliSession.load(path)
-        self._validate_cli_session_binding(session)
-        if refresh_tokens and session.access_token_expired():
-            lock = _cli_session_file_lock(path, self.config.timeout_seconds)
-            logger.info("waiting for CLI session refresh lock")
-            try:
-                await _acquire_file_lock(lock)
-            except FileLockTimeout as exc:
-                logger.warning("timed out waiting for CLI session refresh lock")
-                raise RegistryApiError(
-                    "Timed out waiting for another LightNow process to refresh the CLI session."
-                ) from exc
-            except asyncio.CancelledError:
-                logger.info("cancelled while waiting for CLI session refresh lock")
-                raise
-            try:
-                session = CliSession.load(path)
-                self._validate_cli_session_binding(session)
-                if session.access_token_expired():
-                    logger.info("refreshing expired CLI session")
-                    try:
-                        session = await refresh_cli_session(
-                            session,
-                            self.config.timeout_seconds,
-                            verify=self._verify(),
-                        )
-                    except asyncio.CancelledError:
-                        logger.info("CLI session refresh cancelled")
-                        raise
-                    except Exception as exc:
-                        logger.warning("CLI session refresh failed: %s", type(exc).__name__)
-                        raise
-                    self._validate_cli_session_binding(session)
-                    session.save(path)
-                    logger.info("CLI session refresh completed")
-                else:
-                    logger.info("using CLI session refreshed by another process")
-            finally:
-                await _release_file_lock(lock)
+        session = await load_cli_session(
+            Path(os.path.expanduser(configured_path)),
+            self.config.timeout_seconds,
+            validate=self._validate_cli_session_binding,
+            verify=self._verify(),
+            refresh_tokens=refresh_tokens,
+        )
         self._tenant_id = session.tenant_id
         return session
 
     def _validate_cli_session_binding(self, session: CliSession) -> None:
-        claims = session.token_claims()
-        token_issuer = claims.get("iss")
-        token_subject = claims.get("sub")
-        expected_issuer = self.config.expected_issuer
-        expected_subject = self.config.expected_subject
-
-        if expected_issuer and session.issuer.rstrip("/") != expected_issuer.rstrip("/"):
-            raise RegistryApiError(
-                "LightNow session issuer does not match this proxy connection "
-                f"(expected {expected_issuer}, got {session.issuer}). Re-sync this connection."
-            )
-        if expected_issuer and (
-            not isinstance(token_issuer, str) or token_issuer.rstrip("/") != expected_issuer.rstrip("/")
-        ):
-            raise RegistryApiError(
-                "LightNow access token issuer does not match this proxy connection. "
-                "Log in to the expected environment and re-sync this connection."
-            )
-        if expected_subject and token_subject != expected_subject:
-            raise RegistryApiError(
-                "LightNow access token account does not match this proxy connection. "
-                "Activate the intended account and re-sync this connection."
-            )
-        if session.subject and token_subject != session.subject:
-            raise RegistryApiError("LightNow session metadata does not match its access token subject")
+        validate_cli_session_binding(
+            session, expected_issuer=self.config.expected_issuer, expected_subject=self.config.expected_subject,
+        )
 
     async def _client_credentials_token(self) -> str | None:
         if self.config.token_url is None or not self.config.client_id:

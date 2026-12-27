@@ -43,6 +43,8 @@ from lightnow_proxy.registry import RegistryApiClient, ResolvedRuntimeUpstream
 from lightnow_proxy.router import unwrap_error
 from lightnow_proxy.upstream import UpstreamMCPClient
 
+pytestmark = pytest.mark.usefixtures("inspection_handshake")
+
 
 class FakeUpstreamClient:
     async def list_tools(self, config: UpstreamConfig) -> list[Tool]:
@@ -285,7 +287,7 @@ async def test_device_heartbeat_loop_sends_immediately_then_waits_two_minutes(tm
 
 
 @pytest.mark.asyncio
-async def test_device_heartbeat_failure_is_diagnostic_and_does_not_raise() -> None:
+async def test_device_heartbeat_failure_is_diagnostic_and_does_not_raise(tmp_path) -> None:
     """Heartbeat failures remain local diagnostics and never block MCP operations."""
 
     class FailingRegistry:
@@ -297,6 +299,7 @@ async def test_device_heartbeat_failure_is_diagnostic_and_does_not_raise() -> No
     config.local_proxy.device_installation_id = "11111111-1111-4111-8111-111111111111"
     config.local_proxy.client_instance_id = "22222222-2222-4222-8222-222222222222"
     config.local_proxy.device_hostname = "pc-4711"
+    config.local_proxy.update_state_path = str(tmp_path / "update-state.json")
 
     from lightnow_proxy.router import ToolRouter
 
@@ -1034,23 +1037,8 @@ async def test_unvalidated_call_tool_handler_forwards_request_meta() -> None:
 
 
 @pytest.mark.asyncio
-async def test_stdio_upstream_lists_and_calls_tools(tmp_path) -> None:
-    server = tmp_path / "echo_server.py"
-    server.write_text(
-        """
-from mcp.server.mcpserver import MCPServer
-
-mcp = MCPServer("echo")
-
-@mcp.tool()
-def echo(value: str) -> str:
-    return f"echo:{value}"
-
-if __name__ == "__main__":
-    mcp.run(transport="stdio")
-""".lstrip(),
-        encoding="utf-8",
-    )
+async def test_stdio_example_lists_and_calls_tools() -> None:
+    server = Path(__file__).resolve().parents[1] / "examples" / "echo_stdio_server.py"
     upstream = UpstreamConfig(
         transport="stdio",
         command=sys.executable,

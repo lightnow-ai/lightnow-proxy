@@ -27,6 +27,7 @@ from lightnow_proxy import __version__
 from lightnow_proxy.auth import AuthError, TokenVerifier, has_required_group
 from lightnow_proxy.config import ProxyConfig
 from lightnow_proxy.health import build_health_report
+from lightnow_proxy.mcp_content import initialize_inspection
 from lightnow_proxy.request_context import current_mcp_client_context, current_principal
 from lightnow_proxy.router import ToolRouter, ToolRoutingError
 
@@ -377,6 +378,8 @@ def create_app(
                                 await router.close_runtime_events()
 
             stack.push_async_callback(finish_runtime)
+            if getattr(getattr(router, "registry_client", None), "content_inspection_enabled", False):
+                initialize_inspection()
             if local_proxy_app is not None:
                 await stack.enter_async_context(local_proxy_app.session_manager.run())
                 await emit_lifecycle_event(router, "runner_started")

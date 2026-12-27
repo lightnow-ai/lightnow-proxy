@@ -1,0 +1,17 @@
+// Transport-only projection. Preserve all unrelated fields for hosted validation.
+// Repeated bytes retain duplicate occurrences instead of merging messages.
+syntax = "proto3";
+package lightnow.browser_attachment;
+
+message Action {
+  repeated bytes send = 2;
+  repeated Warm warm = 15;
+}
+message Warm { repeated Submission intended_send = 1; }
+message Submission { repeated bytes files = 4; }
+message Reference {
+  string id = 1;
+  string name = 2;
+  uint64 size = 3;
+  string media = 4;
+}
