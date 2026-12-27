@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from lightnow_proxy.private_files import check_windows, protect_open_file
 from pathlib import Path
 import tempfile
 
@@ -71,14 +72,16 @@ def materialize_runtime_files(
                 return target_dir
 
             temporary_dir = Path(tempfile.mkdtemp(prefix=".tmp-", dir=namespace_dir))
-            os.chmod(temporary_dir, 0o700)
+            check_windows(temporary_dir, directory=True)
+            if os.name != "nt":
+                os.chmod(temporary_dir, 0o700)
             try:
                 for runtime_file in files:
                     destination = temporary_dir / runtime_file.path
                     _ensure_private_directory(destination.parent)
                     with destination.open("x", encoding="utf-8", newline="") as handle:
+                        protect_open_file(handle.fileno(), destination)
                         handle.write(runtime_file.content)
-                    os.chmod(destination, 0o600)
                 os.replace(temporary_dir, target_dir)
             except BaseException:
                 _remove_empty_or_partial_tree(temporary_dir)
@@ -100,26 +103,32 @@ def _ensure_private_directory(path: Path) -> None:
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     if path.is_symlink() or not path.is_dir():
         raise RuntimeFileError("Managed runtime file path is not a private directory")
-    os.chmod(path, 0o700)
+    check_windows(path, directory=True)
+    if os.name != "nt":
+        os.chmod(path, 0o700)
 
 
 def _verify_materialized_files(target_dir: Path, files: list[RuntimeFileConfig]) -> None:
+    check_windows(target_dir, directory=True)
     if target_dir.is_symlink() or not target_dir.is_dir():
         raise RuntimeFileError("Managed runtime file directory failed its integrity check")
 
     expected = {item.path: item.content for item in files}
     observed: set[str] = set()
     for candidate in target_dir.rglob("*"):
+        check_windows(candidate, directory=candidate.is_dir())
         if candidate.is_symlink():
             raise RuntimeFileError("Managed runtime file directory contains a symbolic link")
         if candidate.is_dir():
-            os.chmod(candidate, 0o700)
+            if os.name != "nt":
+                os.chmod(candidate, 0o700)
             continue
         relative = candidate.relative_to(target_dir).as_posix()
         observed.add(relative)
         if relative not in expected or candidate.read_text(encoding="utf-8") != expected[relative]:
             raise RuntimeFileError("Managed runtime file directory failed its integrity check")
-        os.chmod(candidate, 0o600)
+        if os.name != "nt":
+            os.chmod(candidate, 0o600)
     if observed != set(expected):
         raise RuntimeFileError("Managed runtime file directory failed its integrity check")
 

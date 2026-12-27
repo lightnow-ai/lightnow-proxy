@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.0
+
+- One command, `lightnow`, manages both MCP Gateway and AI Gateway. Use `lightnow proxy run` to start the MCP proxy.
+- Connect AI clients and supported browsers to AI Gateway. Manage profiles, routing and connection status from the CLI.
+- Platform wheels include the native inspection engine for managed MCP tool calls. See the [installation requirements](README.md#install-lightnow).
+
 ## [1.12.3](https://github.com/lightnow-ai/lightnow-proxy/compare/v1.12.2...v1.12.3) (2026-11-12)
 
 

@@ -22,9 +22,11 @@ from lightnow_proxy.config import UpstreamConfig
 from lightnow_proxy.registry import ManagedRuntime
 from lightnow_proxy.router import ProfileUpstream
 from lightnow_proxy.upstream import ToolInventory
-from test_managed_runtime import CLIENT, CONNECTION, DISCOVERY, REGISTRY, managed_context, managed_router
+from test_managed_runtime import CLIENT, CONNECTION, DISCOVERY, REGISTRY, inactive_content_inspection, managed_context, managed_router
 
 IDENTITY = ("https://registry.example.test/v0.1/integrations/runtime-events", "https://auth.example.test", "actor")
+
+pytestmark = pytest.mark.usefixtures("inspection_handshake")
 
 
 def lease() -> ManagedRuntime:
@@ -323,6 +325,10 @@ from uuid import uuid4
 sys.path.insert(0, sys.argv[1])
 from test_managed_runtime import REGISTRY, managed_router
 from lightnow_proxy import main
+from lightnow_gateway import inspection_engine
+if inspection_engine._EXPECTED == "@ENGINE_SHA256@":
+    from handshake import handshake
+    inspection_engine.self_test = handshake
 
 root = Path(sys.argv[2])
 router = managed_router(root)
@@ -373,7 +379,8 @@ with respx.mock(assert_all_called=False) as api:
 
 
 @pytest.mark.asyncio
-async def test_new_managed_call_wakes_idle_uploader_without_waiting_for_poll_or_shutdown(tmp_path, monkeypatch):
+@pytest.mark.parametrize("transport", ["http", "stdio", "stdio-timeout"])
+async def test_managed_call_wakes_uploader_and_only_stdio_waits_for_outcome(tmp_path, monkeypatch, transport):
     router = managed_router(tmp_path)
     router.registry_client.runtime_client_id = CLIENT
     managed = lease()
@@ -387,18 +394,30 @@ async def test_new_managed_call_wakes_idle_uploader_without_waiting_for_poll_or_
 
     monkeypatch.setattr(router, "flush_managed_events", observed_flush)
     dispatches = []
+    attempt_started = asyncio.Event()
+    release_attempt = asyncio.Event()
+    terminal_started = asyncio.Event()
+    release_terminal = asyncio.Event()
+    monkeypatch.setattr("lightnow_proxy.router.STDIO_REPORT_GRACE_SECONDS", .15 if transport == "stdio-timeout" else 2)
 
     class Upstream:
         async def call_tool(self, config, name, arguments, *, authorize):
             await authorize(ToolInventory([Tool(name="read", input_schema={})], 1, 1))
+            await asyncio.wait_for(attempt_started.wait(), 1)
             dispatches.append(name)
             return CallToolResult(content=[TextContent(type="text", text="read once")])
 
     router.upstream_client = Upstream()
     delivered = []
 
-    def endpoint(request):
+    async def endpoint(request):
         event = json.loads(request.content)
+        if event["phase"] == "attempted":
+            attempt_started.set()
+            await release_attempt.wait()
+        if event["phase"] == "succeeded":
+            terminal_started.set()
+            await release_terminal.wait()
         delivered.append(event)
         return httpx.Response(201, json={"event": event})
 
@@ -409,13 +428,28 @@ async def test_new_managed_call_wakes_idle_uploader_without_waiting_for_poll_or_
             "schema_version": 1, "expires_at": managed.expires_at, "allowed_tools": ["read"],
             "requested_tool": {"name": "read", "allowed": True, "reason_code": None},
             "reporting_proof": "bound-original-lifetime-receipt",
+            "content_inspection": inactive_content_inspection(),
         }})
         api.post(REGISTRY + "/integrations/runtime-events").mock(side_effect=endpoint)
-        uploader = asyncio.create_task(router.run_managed_event_loop())
+        uploader = asyncio.create_task(router.run_managed_event_loop(stdio=transport != "http"))
         try:
             await asyncio.wait_for(first_cycle.wait(), 1)
             upstream = ProfileUpstream(config=UpstreamConfig(url="https://private-upstream.test/mcp"), managed=managed)
-            result = await router._call_managed_tool(upstream, "read", {})
+            response = asyncio.create_task(router._call_managed_tool(upstream, "read", {}))
+            async with asyncio.timeout(1):
+                while not dispatches:
+                    await asyncio.sleep(.01)
+            release_attempt.set()
+            await asyncio.wait_for(terminal_started.wait(), 1)
+            if transport == "stdio":
+                assert not response.done()
+                release_terminal.set()
+            result = await asyncio.wait_for(response, 1)
+            if transport == "stdio":
+                assert box.status()["pending"] == 0
+            else:
+                assert box.status()["pending"] == 1
+                release_terminal.set()
             assert result.content[0].text == "read once"
             async with asyncio.timeout(1):
                 while box.status()["pending"]:
@@ -453,6 +487,7 @@ async def test_response_transport_loss_and_cancellation_have_distinct_immutable_
             "schema_version": 1, "expires_at": managed.expires_at, "allowed_tools": ["read"],
             "requested_tool": {"name": "read", "allowed": True, "reason_code": None},
             "reporting_proof": "bound-original-lifetime-receipt",
+            "content_inspection": inactive_content_inspection(),
         }})
         upstream = ProfileUpstream(config=UpstreamConfig(url="https://private-upstream.test/mcp"), managed=managed)
         if failure == "upstream_error":

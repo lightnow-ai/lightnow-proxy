@@ -6,7 +6,26 @@ servers and reach services available on that machine's network.
 
 For installation and client configuration, start with the [README](../README.md).
 
-## Components and request flow
+## AI Gateway
+
+Model traffic and MCP tool calls have separate connections. A profile for
+MCP servers does not automatically route your model traffic.
+
+- For supported browser requests, the local proxy sends the original content
+  to LightNow for inspection. Website cookies stay with the browser connection.
+  The proxy forwards the approved content using your existing session.
+- For a configured Codex filter route, AI Gateway checks the request, forwards
+  the approved text to the provider and processes the streamed response.
+- With replacement enabled, a provider can see a placeholder in place of
+  sensitive text. The proxy restores recognized placeholders in supported
+  live browser responses. Mappings expire, so reloading a conversation later
+  can show placeholders.
+
+When a policy blocks a request, the provider does not receive that request.
+A required inspection that cannot complete also stops forwarding. The
+Control Plane records the decision and the forwarding outcome separately.
+
+## MCP Gateway
 
 ```text
 AI client
@@ -22,6 +41,10 @@ The LightNow CLI signs the user in and writes the AI client's connection entry.
 With the usual generated configuration, the client starts the proxy as a local
 stdio process. A separate background service or public HTTP listener is not
 needed for that setup.
+
+For managed tool calls, the local engine can inspect arguments before
+execution and results before delivery to the client. A blocked result cannot
+undo an operation that has already run.
 
 The proxy loads the selected profile, resolves the requested server connection
 and forwards the MCP operation. Tool results and resource contents return to the
@@ -88,7 +111,7 @@ you need to establish the final business outcome of an operation.
 ## Checking a deployment
 
 `lightnow config-status` checks the AI client's LightNow configuration.
-`lightnow-proxy --config <generated-proxy.yaml> --health` checks profile
+`lightnow proxy run --config <generated-proxy.yaml> --health` checks profile
 resolution and upstream tool discovery. Neither runs a business tool to prove
 that a particular action will succeed.
 

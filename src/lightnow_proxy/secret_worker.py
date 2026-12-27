@@ -8,6 +8,7 @@ import hashlib
 import json
 import logging
 import os
+from lightnow_proxy.private_files import prepare_database
 from pathlib import Path
 import sqlite3
 import stat
@@ -45,13 +46,11 @@ class SecretOperationJournal:
             if path.parent.is_symlink() or path.is_symlink():
                 raise SecretWorkerError()
             parent = path.parent.stat(follow_symlinks=False)
-            if (not hasattr(os, "getuid") or parent.st_uid != os.getuid()
+            if os.name != "nt" and (not hasattr(os, "getuid") or parent.st_uid != os.getuid()
                     or not stat.S_ISDIR(parent.st_mode) or stat.S_IMODE(parent.st_mode) & 0o077
                     or stat.S_IMODE(parent.st_mode) & 0o700 != 0o700):
                 raise ValueError("Secret worker journal requires an owned private directory with mode 0700")
-            fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
-            os.fchmod(fd, 0o600)
-            os.close(fd)
+            prepare_database(path)
             with closing(self.connect()) as db, db:
                 db.executescript("""
                     CREATE TABLE IF NOT EXISTS requests (

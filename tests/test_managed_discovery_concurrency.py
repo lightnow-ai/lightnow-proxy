@@ -17,6 +17,8 @@ from lightnow_proxy.registry import ManagedRuntime, RegistryApiError
 from lightnow_proxy.upstream import ToolInventory
 from test_managed_runtime import CLIENT, CONNECTION, DISCOVERY, REGISTRY, managed_context, managed_router
 
+pytestmark = pytest.mark.usefixtures("inspection_handshake")
+
 
 def lease():
     return ManagedRuntime.model_validate({**managed_context(), "deadline": monotonic() + 45})
@@ -43,7 +45,7 @@ async def test_inline_completion_makes_the_waiting_background_job_skip_upstream(
             "expires_at": managed.expires_at, "allowed_tools": ["read"]}})
 
     @asynccontextmanager
-    async def forbidden(_config):
+    async def forbidden(_config, *, suppress_stdio_stderr=False):
         pytest.fail("A background job repeated completed inline metadata work")
         yield
 
@@ -235,7 +237,7 @@ async def test_queued_worker_rereads_terminal_state_without_opening_upstream(tmp
             "managed": context, "client_config": {"transport": "http", "url": "https://fixture.example.test/mcp"}}
 
     @asynccontextmanager
-    async def forbidden(_config):
+    async def forbidden(_config, *, suppress_stdio_stderr=False):
         pytest.fail("A terminal queued request opened the upstream")
         yield
 

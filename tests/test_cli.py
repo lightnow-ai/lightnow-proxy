@@ -2,20 +2,22 @@ from __future__ import annotations
 
 import subprocess
 import sys
-import os
+
+import pytest
 
 from lightnow_proxy import __version__
+from lightnow_proxy import main as proxy_main
 
 
 def test_version_flag_prints_package_version() -> None:
     result = subprocess.run(
-        [sys.executable, "-m", "lightnow_proxy.main", "--version"],
+        [sys.executable, "-m", "lightnow_cli.main", "--version"],
         check=True,
         capture_output=True,
         text=True,
     )
 
-    assert result.stdout.strip() == f"lightnow-proxy {__version__}"
+    assert result.stdout.strip() == f"LightNow CLI {__version__}"
 
 
 def test_health_flag_prints_json_and_uses_degraded_exit_code_for_empty_profile(tmp_path) -> None:
@@ -39,7 +41,7 @@ upstreams: {}
         [
             sys.executable,
             "-m",
-            "lightnow_proxy.main",
+            "lightnow_cli.main", "proxy", "run",
             "--config",
             str(config_path),
             "--health",
@@ -86,7 +88,7 @@ upstreams: {}
         [
             sys.executable,
             "-m",
-            "lightnow_proxy.main",
+            "lightnow_cli.main", "proxy", "run",
             "--config",
             str(config_path),
             "--health",
@@ -104,9 +106,8 @@ upstreams: {}
     assert "session.json" not in result.stdout
 
 
-def test_health_flag_uses_default_user_config_path(tmp_path) -> None:
-    home = tmp_path / "home"
-    config_path = home / ".lightnow" / "lightnow-proxy" / "default.yaml"
+def test_health_flag_uses_default_user_config_path(tmp_path, monkeypatch, capsys) -> None:
+    config_path = tmp_path / "lightnow-proxy" / "default.yaml"
     config_path.parent.mkdir(parents=True)
     config_path.write_text(
         """
@@ -123,24 +124,18 @@ upstreams: {}
         encoding="utf-8",
     )
 
-    env = {**os.environ, "HOME": str(home)}
-    env.pop("LIGHTNOW_PROXY_CONFIG", None)
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "lightnow_proxy.main",
-            "--health",
-            "--json",
-        ],
-        capture_output=True,
-        text=True,
-        env=env,
-    )
-
-    assert result.returncode == 2
-    assert '"status": "degraded"' in result.stdout
-    assert str(config_path) not in result.stderr
+    # Exercise the actual parser default with an explicit fixture path. Keep
+    # HOME/CODEX_HOME unchanged and retain the parent Python file guards.
+    monkeypatch.setattr(proxy_main, "DEFAULT_CONFIG_PATH", config_path)
+    monkeypatch.delenv("LIGHTNOW_PROXY_CONFIG", raising=False)
+    monkeypatch.setattr(sys, "argv", ["lightnow", "proxy", "run", "--health", "--json"])
+    with pytest.raises(SystemExit) as result:
+        from lightnow_cli.main import cli
+        cli()
+    output = capsys.readouterr()
+    assert result.value.code == 2
+    assert '"status": "degraded"' in output.out
+    assert str(config_path) not in output.err
 
 
 def test_missing_config_file_prints_error_instead_of_traceback(tmp_path) -> None:
@@ -148,7 +143,7 @@ def test_missing_config_file_prints_error_instead_of_traceback(tmp_path) -> None
         [
             sys.executable,
             "-m",
-            "lightnow_proxy.main",
+            "lightnow_cli.main", "proxy", "run",
             "--config",
             str(tmp_path / "does-not-exist.yaml"),
             "--health",

@@ -11,6 +11,8 @@ from lightnow_proxy.config import AuthConfig, ProfileConfig, ProxyConfig, Regist
 from lightnow_proxy.router import ToolRouter, unwrap_error
 from test_managed_runtime import ASSIGNMENT, CLIENT, CONNECTION, REGISTRY, TOOL_PREFIX, managed_context, managed_router
 
+pytestmark = pytest.mark.usefixtures("inspection_handshake")
+
 
 def telemetry_router(registry):
     config = ProxyConfig(auth=AuthConfig(enabled=False, issuer="https://issuer.test"), profiles={"default": ProfileConfig()},

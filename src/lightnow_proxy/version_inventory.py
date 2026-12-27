@@ -69,19 +69,18 @@ def heartbeat_version_fields(config: LocalProxyConfig) -> tuple[dict[str, Any], 
     """Build nullable API fields using local filesystem metadata only, without network or package-manager access."""
     state = load_update_state(config.update_state_path)
     checked_at = _string(state.get("checked_at"))
-    cli = _package(state, "lightnow-cli")
     proxy = _package(state, "lightnow-proxy")
 
-    cli_version = _string(cli.get("installed_version")) or config.cli_version
-    cli_method = _method(cli.get("install_method"), config.cli_install_method)
+    cli_version = _string(proxy.get("installed_version")) or config.cli_version
+    cli_method = _method(proxy.get("install_method"), config.cli_install_method)
     proxy_method = _method(proxy.get("install_method"), detect_install_method())
 
     return (
         {
             "cli_version": cli_version,
             "cli_install_method": cli_method,
-            "cli_latest_version": _string(cli.get("latest_version")),
-            "cli_update_status": _status(cli.get("status")),
+            "cli_latest_version": _string(proxy.get("latest_version")),
+            "cli_update_status": _status(proxy.get("status")),
             "cli_update_checked_at": checked_at,
         },
         {

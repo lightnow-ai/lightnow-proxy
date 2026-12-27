@@ -1,0 +1,65 @@
+// Projection for Claude Web StreamTimeline. Other provider fields stay opaque.
+syntax = "proto3";
+package lightnow.claude_timeline;
+
+message TimelineResponse { Event event = 1; }
+message Event {
+  oneof part {
+    Update update = 1;
+    Append append = 2;
+  }
+}
+message Update {
+  bool replace_all = 1;
+  Conversation conversation = 2;
+  repeated Message messages = 3;
+  repeated Group groups = 4;
+  repeated Block blocks = 5;
+  repeated string deleted_messages = 10;
+  repeated string deleted_groups = 11;
+  repeated string deleted_blocks = 12;
+}
+message Conversation { string id = 1; }
+message Message {
+  string id = 1;
+  string conversation = 2;
+  int32 role = 3;
+  string parent = 11;
+}
+message Group {
+  string id = 1;
+  string message = 2;
+}
+message Block {
+  string id = 1;
+  string group = 2;
+  bool complete = 4;
+  string text = 9;
+  optional bytes tool_display = 13;
+  string signature = 14;
+  optional bytes thinking = 21;
+  optional bytes tool_input = 25;
+  optional string tool_use_id = 41;
+  bool command_output = 42;
+}
+message Append {
+  string block = 1;
+  optional string delta = 2;
+  bool hidden = 8;
+}
+
+// Minimal request view for matching a verified send to its timeline.
+message Action {
+  Header header = 1;
+  Submission send = 2;
+  Warm warm = 15;
+}
+message Header { string conversation = 2; }
+message Submission {
+  string message = 1;
+  string assistant_message = 2;
+  string text = 3;
+  string parent = 5;
+}
+message Warm { Submission intended_send = 1; }
+message TimelineRequest { string conversation = 1; }

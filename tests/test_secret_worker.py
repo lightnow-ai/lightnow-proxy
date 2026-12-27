@@ -24,6 +24,8 @@ from test_secret_operations import claim, endpoint, readback
 BASE = "https://registry.test/v0.1"
 ISSUER = "https://identity.test/realms/own"
 
+pytestmark = pytest.mark.usefixtures("inspection_handshake")
+
 
 def session(path: Path, *, subject="owner", context="personal"):
     path.write_text(json.dumps({
@@ -38,8 +40,11 @@ def configuration(tmp_path, operation):
     return ProxyConfig.model_validate({
         "auth": {"enabled": False, "issuer": ISSUER}, "profiles": {"default": {}}, "upstreams": {},
         "registry_api": {"enabled": True, "base_url": BASE, "use_cli_session": True,
-                         "cli_session_path": str(tmp_path / "session.json"), "expected_issuer": ISSUER, "expected_subject": "owner"},
-        "local_proxy": {"enabled": True, "device_installation_id": str(uuid4()), "client_instance_id": str(uuid4()), "device_hostname": "owned-unit-device"},
+                         "cli_session_path": str(tmp_path / "session.json"), "expected_issuer": ISSUER, "expected_subject": "owner",
+                         "runtime_files_dir": str(tmp_path / "runtime-files")},
+        "local_proxy": {"enabled": True, "device_installation_id": str(uuid4()), "client_instance_id": str(uuid4()),
+                        "device_hostname": "owned-unit-device", "update_state_path": str(tmp_path / "update-state.json"),
+                        "tool_cache_path": str(tmp_path / "tools.json")},
         "runtime_secrets": {"worker_enabled": True, "journal_path": str(tmp_path / "worker" / "operations.sqlite3"),
                             "providers": {operation["provider"]["id"]: {"vault_proxy_url": "http://127.0.0.1:18200"}}},
     })
@@ -93,8 +98,10 @@ async def test_heartbeat_installs_actual_worker_and_both_runtime_capabilities_wi
         assert await router.send_device_heartbeat()
         await router._secret_worker_task
         await router.registry_client._fetch_profile_servers("default", True)
-    assert json.loads(heartbeat.calls[0].request.content)["client"]["managed_capabilities"] == ["managed-connections.v1", "secret-store.versioned-read.v1", "secret-store.operations.v1", "secret-store.oauth.v1"]
-    assert profile.calls[0].request.headers["X-LightNow-Runtime-Capabilities"] == "managed-connections.v1,secret-store.versioned-read.v1,secret-store.operations.v1,secret-store.oauth.v1"
+    expected = ["managed-connections.v1", "mcp-tool-content.v1", "sensitive-data-v20", "credential-detectors-v5",
+                "personal-record-v1", "secret-store.versioned-read.v1", "secret-store.operations.v1", "secret-store.oauth.v1"]
+    assert json.loads(heartbeat.calls[0].request.content)["client"]["managed_capabilities"] == expected
+    assert profile.calls[0].request.headers["X-LightNow-Runtime-Capabilities"] == ",".join(expected)
     assert profile.calls[0].request.headers["X-LightNow-Runtime-Client"] == runtime_id
     assert written.call_count == reported.call_count == 1
     saved = Path(config.runtime_secrets.journal_path).read_bytes()
@@ -252,7 +259,8 @@ async def test_tenant_proxy_registers_versioned_reader_without_installing_a_user
         profile = transport.get(BASE + "/integrations/profiles/default/servers").respond(200, json={"servers": []})
         assert await router.send_device_heartbeat()
         await router.registry_client._fetch_profile_servers("default", True)
-    capabilities = ["managed-connections.v1", "secret-store.versioned-read.v1"]
+    capabilities = ["managed-connections.v1", "mcp-tool-content.v1", "sensitive-data-v20", "credential-detectors-v5",
+                    "personal-record-v1", "secret-store.versioned-read.v1"]
     assert json.loads(heartbeat.calls[0].request.content)["client"]["managed_capabilities"] == capabilities
     assert profile.calls[0].request.headers["X-LightNow-Runtime-Capabilities"] == ",".join(capabilities)
     assert profile.calls[0].request.headers["X-LightNow-Runtime-Client"] == runtime_id

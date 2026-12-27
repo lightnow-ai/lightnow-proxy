@@ -15,6 +15,8 @@ from test_managed_runtime import ASSIGNMENT, CLIENT, CONNECTION, DISCOVERY, REGI
 from lightnow_proxy.discovery_contributions import sanitized_setup_preview
 from lightnow_proxy.app import create_app
 
+pytestmark = pytest.mark.usefixtures("inspection_handshake")
+
 
 @pytest.fixture
 def setup():

@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 import sys
 from time import monotonic, time
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import httpx
@@ -23,7 +24,7 @@ import respx
 from lightnow_proxy.app import create_app
 from lightnow_proxy.config import AuthConfig, ProfileConfig, ProxyConfig, RegistryApiConfig, RuntimeUpstreamConfig, UpstreamConfig
 from lightnow_proxy.registry import ManagedRuntime, RegistryApiError
-from lightnow_proxy.router import ToolRouter, unwrap_error
+from lightnow_proxy.router import ProfileUpstream, ToolRouter, ToolRoutingError, proxied_resource_uri, unwrap_error
 from lightnow_proxy.runtime_secrets import RuntimeSecretResolver
 from lightnow_proxy.config import RuntimeSecretsConfig
 from lightnow_proxy.upstream import ToolDiscoveryError, ToolInventory
@@ -35,6 +36,14 @@ CONNECTION = str(uuid4())
 ASSIGNMENT = str(uuid4())
 DISCOVERY = str(uuid4())
 TOOL_PREFIX = f"ln_{UUID(ASSIGNMENT).hex}"
+
+pytestmark = pytest.mark.usefixtures("inspection_handshake")
+
+
+def inactive_content_inspection() -> dict:
+    return {"schema_version": 1, "capability": "mcp-tool-content.v1", "required": False,
+            "rules": {"block_pem_private_keys": False, "block_api_credentials": False,
+                      "blocked_terms": [], "blocked_data_classes": []}}
 
 
 def managed_context() -> dict:
@@ -92,25 +101,35 @@ async def test_managed_context_reuses_external_secret_resolution_and_original_de
 
 
 @asynccontextmanager
-async def managed_upstream(transport: str, tmp_path: Path, *, read_name: str = "read"):
+async def managed_upstream(transport: str, tmp_path: Path, *, read_name: str = "read", response_text: str | None = None,
+                           stderr_text: str | None = None):
     if transport == "stdio":
         trace = tmp_path / "dispatches.txt"
         server = tmp_path / "server.py"
-        server.write_text('''from pathlib import Path
+        server.write_text(f'''from pathlib import Path
+import sys
 from mcp.server.mcpserver import MCPServer
+TRACE = {str(trace)!r}
+READ_NAME = {read_name!r}
+RESPONSE = {response_text!r}
+STDERR = {stderr_text!r}
+if STDERR is not None:
+    print(STDERR, file=sys.stderr, flush=True)
 mcp = MCPServer("managed")
 @mcp.tool(name=READ_NAME)
 def read(value: str) -> str:
     with Path(TRACE).open("a") as output:
         output.write(READ_NAME + "\\n")
-    return value
+    if STDERR is not None:
+        print(STDERR, file=sys.stderr, flush=True)
+    return RESPONSE if RESPONSE is not None else value
 @mcp.tool()
 def write(value: str) -> str:
     with Path(TRACE).open("a") as output:
         output.write("write\\n")
     return value
 mcp.run(transport="stdio")
-'''.replace("TRACE", repr(str(trace))).replace("READ_NAME", repr(read_name)))
+''')
         yield {"transport": "stdio", "command": sys.executable, "args": [str(server)]}, lambda: trace.read_text().splitlines() if trace.exists() else []
         return
     calls = []
@@ -122,7 +141,7 @@ mcp.run(transport="stdio")
 
     async def call_tool(_context, params):
         calls.append(params.name)
-        return CallToolResult(content=[TextContent(type="text", text=params.arguments["value"])])
+        return CallToolResult(content=[TextContent(type="text", text=response_text if response_text is not None else params.arguments["value"])])
 
     async with run_math_upstream_server(Server("managed", version="1.0.0", on_list_tools=list_tools, on_call_tool=call_tool)) as url:
         yield {"transport": "http", "url": url}, lambda: calls
@@ -134,12 +153,42 @@ def managed_router(tmp_path: Path) -> ToolRouter:
                                    "issuer": "https://auth.example.test", "client_id": "lightnow-cli", "context_type": "personal"}))
     return ToolRouter(ProxyConfig(
         auth=AuthConfig(enabled=False, issuer="https://auth.example.test"),
-        local_proxy={"enabled": True, "sync_from_lightnow": True, "telemetry_enabled": False, "tool_cache_path": str(tmp_path / "tools.json")},
+        local_proxy={"enabled": True, "sync_from_lightnow": True, "telemetry_enabled": False,
+                     "tool_cache_path": str(tmp_path / "tools.json"), "update_state_path": str(tmp_path / "update-state.json")},
         registry_api=RegistryApiConfig(enabled=True, base_url=REGISTRY, use_cli_session=True, cli_config_path=str(session), include_secrets=True, runtime_files_dir=str(tmp_path / "runtime-files")),
         profiles={"default": ProfileConfig(upstreams=["docs", "bypass"], runtime_upstreams=[RuntimeUpstreamConfig(
             name="legacy-bypass", server="public.example/bypass", version="1.0.0")])},
         upstreams={"docs": UpstreamConfig(url="https://must-not-run.example.test/mcp"), "bypass": UpstreamConfig(url="https://must-not-run.example.test/mcp")},
     ))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["list_resources", "list_resource_templates"])
+async def test_managed_tool_connections_are_excluded_from_resource_lists(tmp_path, method):
+    router = managed_router(tmp_path)
+    lease = ManagedRuntime.model_validate({**managed_context(), "deadline": monotonic() + 45})
+    config = router.config.upstreams["docs"]
+    upstreams = {"tools": ProfileUpstream(config, managed=lease)}
+    router._profile_upstream_details = AsyncMock(return_value=upstreams)
+    router._emit_runtime_event = AsyncMock()
+    router.upstream_client = AsyncMock()
+
+    assert await getattr(router, method)("default") == []
+    event = router._emit_runtime_event.await_args.args[0]
+    assert event["status"] == "success" and event["response_items_count"] == 0
+    assert event["error_type"] is None
+    getattr(router.upstream_client, method).assert_not_awaited()
+
+    with pytest.raises(ToolRoutingError, match="MANAGED_METHOD_NOT_AUTHORIZED"):
+        await router.read_resource("default", proxied_resource_uri("tools", "file:///test"))
+    router.upstream_client.read_resource.assert_not_awaited()
+
+    upstreams["docs"] = ProfileUpstream(config)
+    dispatch = getattr(router.upstream_client, method)
+    dispatch.side_effect = TimeoutError()
+    assert await getattr(router, method)("default") == []
+    dispatch.assert_awaited_once_with(config)
+    assert router._emit_runtime_event.await_args.args[0]["status"] == "error"
 
 
 @pytest.mark.asyncio
@@ -230,7 +279,7 @@ async def test_queued_discovery_never_opens_upstream_after_input_revision_change
     opened = []
 
     @asynccontextmanager
-    async def forbidden_session(_config):
+    async def forbidden_session(_config, *, suppress_stdio_stderr=False):
         opened.append(True)
         raise AssertionError("Stale queued input reached upstream")
         yield
@@ -257,7 +306,8 @@ async def test_queued_discovery_reports_failure_without_private_error_or_partial
                "expires_at": (datetime.now(UTC) + timedelta(seconds=120)).isoformat()}
 
     @asynccontextmanager
-    async def failed_session(_config):
+    async def failed_session(_config, *, suppress_stdio_stderr=False):
+        assert suppress_stdio_stderr
         raise failure
         yield
 
@@ -293,7 +343,8 @@ async def test_managed_profile_filters_actual_inventory_and_denies_before_single
                 return httpx.Response(403)
             item = {"alias": "docs", "connection_id": CONNECTION, "assignment_id": ASSIGNMENT, "status": "managed_runtime_required"}
             if request.url.params.get("include") == "secrets":
-                assert request.headers["X-LightNow-Runtime-Capabilities"] == "managed-connections.v1,secret-store.versioned-read.v1"
+                assert request.headers["X-LightNow-Runtime-Capabilities"] == (
+                    "managed-connections.v1,mcp-tool-content.v1,sensitive-data-v20,credential-detectors-v5,personal-record-v1,secret-store.versioned-read.v1")
                 assert request.headers["X-LightNow-Runtime-Client"] == CLIENT
                 context = managed_context()
                 contexts.append(context)
@@ -311,6 +362,8 @@ async def test_managed_profile_filters_actual_inventory_and_denies_before_single
             if "original_tool_name" in report:
                 name = report["original_tool_name"]
                 authorization["requested_tool"] = {"name": name, "allowed": name in allowed, "reason_code": None if name in allowed else "TOOL_NOT_SELECTED"}
+                if name in allowed:
+                    authorization["content_inspection"] = inactive_content_inspection()
             if expired:
                 import lightnow_proxy.registry as registry
                 monkeypatch.setattr(registry, "monotonic", lambda: monotonic() + 70)
@@ -424,7 +477,9 @@ async def test_native_heartbeat_negotiates_owned_client_without_optional_telemet
             200, json={"device": {"clients": [{"id": CLIENT, "client_instance_id": str(local.client_instance_id)}]}})
         assert await router.send_device_heartbeat()
         payload = json.loads(response.calls.last.request.content)
-        assert payload["client"]["managed_capabilities"] == ["managed-connections.v1", "secret-store.versioned-read.v1"]
+        assert payload["client"]["managed_capabilities"] == [
+            "managed-connections.v1", "mcp-tool-content.v1", "sensitive-data-v20",
+            "credential-detectors-v5", "personal-record-v1", "secret-store.versioned-read.v1"]
         assert response.calls.last.request.headers["Authorization"].startswith("Bearer ")
         assert router.registry_client.runtime_client_id == CLIENT
         session = UUID(payload["presence_session_id"])
@@ -510,6 +565,8 @@ async def test_managed_names_stay_bound_to_assignment_through_alias_collision_re
                 authorization = {"schema_version": 1, "expires_at": contexts[assignment]["expires_at"], "allowed_tools": names}
                 if "original_tool_name" in body:
                     authorization["requested_tool"] = {"name": body["original_tool_name"], "allowed": body["original_tool_name"] in names, "reason_code": None if body["original_tool_name"] in names else "TOOL_NOT_SELECTED"}
+                    if body["original_tool_name"] in names:
+                        authorization["content_inspection"] = inactive_content_inspection()
                 return httpx.Response(200, json={"authorization": authorization})
 
             with respx.mock(assert_all_called=False) as api:

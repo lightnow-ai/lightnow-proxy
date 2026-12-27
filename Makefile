@@ -1,4 +1,4 @@
-.PHONY: info install lint test package push run
+.PHONY: info install lint test package run
 
 BUILD_NUMBER ?= local
 GIT_BRANCH ?= $(shell git rev-parse --abbrev-ref HEAD 2>/dev/null || echo local)
@@ -13,19 +13,16 @@ info:
 	@echo "tag=$(DOCKER_TAG)"
 
 install:
-	uv pip install -e .[dev]
+	uv sync --locked --extra dev
 
 lint:
-	uv run --extra dev ruff check src tests examples
+	uv run --locked --extra dev ruff check src tests examples
 
 test:
-	uv run --extra dev pytest -q
+	uv run --locked --extra dev pytest -q
 
 package:
 	docker build $(DOCKER_BUILD_FLAGS) -t $(DOCKER_REPO_URI):$(DOCKER_TAG) .
 
-push:
-	docker push $(DOCKER_REPO_URI):$(DOCKER_TAG)
-
 run:
-	LIGHTNOW_PROXY_CONFIG=config.example.yaml uv run lightnow-proxy
+	uv run --locked lightnow --help

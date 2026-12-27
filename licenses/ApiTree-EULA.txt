@@ -1,0 +1,12 @@
+LightNow native inspection engine
+
+The compiled inspection engine (_inspection_native.abi3.so on macOS and Linux,
+_inspection_native.pyd on Windows) is licensed under the ApiTree End-User
+License Agreement at https://lightnow.ai/terms.
+
+Your organization may keep copies of the wheel in its internal package
+repository and distribute it internally to install LightNow on multiple
+devices for authorized users.
+
+The open-source LightNow Proxy client is licensed under Apache License 2.0.
+The bundled third-party components retain their respective licenses.
