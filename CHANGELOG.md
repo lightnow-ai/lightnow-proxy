@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.0.2](https://github.com/lightnow-ai/lightnow-proxy/compare/v2.0.1...v2.0.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* **claude:** preserve brace-delimited addresses in verified user echoes ([#131](https://github.com/lightnow-ai/lightnow-proxy/issues/131)) ([7d0de6d](https://github.com/lightnow-ai/lightnow-proxy/commit/7d0de6d0990246be2833a2979fece96e6a169814))
+* **gateway:** distinguish saved proxy accounts and workspaces ([#132](https://github.com/lightnow-ai/lightnow-proxy/issues/132)) ([842a315](https://github.com/lightnow-ai/lightnow-proxy/commit/842a31561d05643f2098d83309d80d7733749eb1))
+
 ## [2.0.1](https://github.com/lightnow-ai/lightnow-proxy/compare/v2.0.0...v2.0.1) (2026-12-28)
 
 
