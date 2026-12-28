@@ -259,4 +259,6 @@ def _verify_wheel(
         or config.has_section("gui_scripts")
         or config.defaults()
     ):
-        raise ValueError("Candidate wheel must provide exactly lightnow and its lightnow-proxy alias")
+        raise ValueError(
+            "Candidate wheel must provide exactly lightnow and its lightnow-proxy alias"
+        )
