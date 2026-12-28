@@ -8,6 +8,7 @@ import sys
 from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import TypeGuard
 from urllib.parse import urlsplit
 
 import httpx
@@ -72,7 +73,7 @@ def _profile_labels(session: CliSession, tenant: str) -> tuple[str, str | None]:
     if claims.get("iss") != session.issuer or claims.get("sub") != session.subject:
         return "account binding mismatch", None
 
-    def readable(value: object) -> bool:
+    def readable(value: object) -> TypeGuard[str]:
         return (
             isinstance(value, str)
             and bool(value.strip())
