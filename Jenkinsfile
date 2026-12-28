@@ -12,11 +12,12 @@ pipeline {
                     steps {
                         script {
                             def checkout = sh(script: "git show --no-patch --format='%H %P' HEAD", returnStdout: true).trim().tokenize()
+                            def job = env.JOB_NAME.tokenize('/')
                             dir("${pwd(tmp: true)}/checkout-source-v1") {
                                 try {
                                     writeJSON file: 'checkout-source-v1.json', json: [
                                         schemaVersion: 1,
-                                        repository: 'lightnow-ai/lightnow-proxy',
+                                        repository: "${job[0]}/${job[1]}",
                                         jobFullName: env.JOB_NAME,
                                         buildNumber: env.BUILD_NUMBER.toInteger(),
                                         revision: checkout.first(),
@@ -31,14 +32,14 @@ pipeline {
                         }
                     }
                 }
-                stage('Build runtime') {
+                stage('Build client validation image') {
                     steps {
                         sh 'docker build -t "${VALIDATION_IMAGE}" .'
                     }
                 }
-                stage('Runtime smoke') {
+                stage('Client smoke') {
                     steps {
-                        sh 'docker run --rm "${VALIDATION_IMAGE}" lightnow-proxy --help'
+                        sh 'docker run --rm "${VALIDATION_IMAGE}" lightnow proxy run --help'
                     }
                 }
             }

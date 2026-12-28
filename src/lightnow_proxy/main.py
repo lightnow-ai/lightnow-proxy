@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-import argparse
+from enum import Enum
+from typing import Annotated
+
+import typer
 import anyio
 from contextlib import nullcontext
 import json
@@ -11,7 +14,6 @@ import signal
 from mcp.server.stdio import stdio_server
 import uvicorn
 
-from lightnow_proxy import __version__
 from lightnow_proxy.app import LocalProxyMCPApp, create_app
 from lightnow_proxy.capture import (
     capture_enabled,
@@ -21,81 +23,74 @@ from lightnow_proxy.capture import (
 )
 from lightnow_proxy.config import ProxyConfig, load_config
 from lightnow_proxy.health import build_health_report, format_health_summary, health_exit_code
+from lightnow_proxy.mcp_content import initialize_inspection
 from lightnow_proxy.router import ToolRouter
 
 DEFAULT_CONFIG_PATH = Path.home() / ".lightnow" / "lightnow-proxy" / "default.yaml"
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="LightNow MCP proxy")
-    parser.add_argument(
-        "--version",
-        action="version",
-        version=f"lightnow-proxy {__version__}",
-    )
-    parser.add_argument(
-        "--config",
-        default=os.environ.get("LIGHTNOW_PROXY_CONFIG", str(DEFAULT_CONFIG_PATH)),
-        help=f"Path to the LightNow Proxy YAML config. Defaults to {DEFAULT_CONFIG_PATH}.",
-    )
-    parser.add_argument(
-        "--transport",
-        choices=["http", "stdio"],
-        default=os.environ.get("LIGHTNOW_PROXY_TRANSPORT", os.environ.get("MCP_PROXY_TRANSPORT", "http")),
-        help="Client-facing transport to serve.",
-    )
-    parser.add_argument(
-        "--capture-path",
-        default=os.environ.get("LIGHTNOW_PROXY_CAPTURE_PATH", os.environ.get("MCP_PROXY_CAPTURE_PATH")),
-        help="Optional text file for redacted inbound MCP initialize/request capture.",
-    )
-    parser.add_argument(
-        "--warm-tools-cache",
-        action="store_true",
-        help="Fetch the local proxy profile tool list once, update the cache, and exit.",
-    )
-    parser.add_argument(
-        "--health",
-        action="store_true",
-        help="Check the configured proxy profile and upstream MCP servers, then exit.",
-    )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Print machine-readable JSON for --health.",
-    )
-    parser.add_argument("--secret-store-worker", action="store_true",
-                        help="Run only the opt-in outbound organization Secret Store worker; no MCP/HTTP listener.")
-    args = parser.parse_args()
+app = typer.Typer(help="Run or check the local MCP proxy.", no_args_is_help=True)
 
-    config_path = args.config
+
+class Transport(str, Enum):
+    http = "http"
+    stdio = "stdio"
+
+
+@app.callback()
+def proxy() -> None:
+    """Manage the local MCP proxy."""
+
+
+@app.command()
+def run(
+    config_path: Annotated[
+        str | None, typer.Option("--config", envvar="LIGHTNOW_PROXY_CONFIG", help="Path to the proxy YAML file.")
+    ] = None,
+    transport: Annotated[
+        Transport, typer.Option("--transport", envvar=["LIGHTNOW_PROXY_TRANSPORT", "MCP_PROXY_TRANSPORT"])
+    ] = Transport.http,
+    capture_path: Annotated[
+        str | None, typer.Option("--capture-path", envvar=["LIGHTNOW_PROXY_CAPTURE_PATH", "MCP_PROXY_CAPTURE_PATH"],
+                                 help="Optional path for redacted MCP request capture.")
+    ] = None,
+    warm_tools_cache: Annotated[bool, typer.Option("--warm-tools-cache", help="Refresh the tool list and exit.")] = False,
+    health: Annotated[bool, typer.Option("--health", help="Check the configured profile and upstreams, then exit.")] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Print health results as JSON.")] = False,
+    secret_store_worker: Annotated[
+        bool, typer.Option("--secret-store-worker", help="Run the outbound Secret Store worker without a listener.")
+    ] = False,
+) -> None:
+    """Start the MCP proxy over HTTP or stdio."""
+    if config_path is None:
+        config_path = str(DEFAULT_CONFIG_PATH)
     try:
         config = load_config(config_path)
     except FileNotFoundError:
-        parser.error(
+        raise typer.BadParameter(
             f"config file not found: {config_path} "
             "(run `lightnow sync --client <client> --local-proxy` first, "
             "or set --config/LIGHTNOW_PROXY_CONFIG)"
         )
-    if args.secret_store_worker:
+    if secret_store_worker:
         if not config.runtime_secrets.worker_enabled or not config.runtime_secrets.connector_id:
-            parser.error("--secret-store-worker requires an enabled organization connector worker")
+            raise typer.BadParameter("--secret-store-worker requires an enabled organization connector worker")
         anyio.run(run_secret_store_worker, config)
         return
     if config.runtime_secrets.worker_enabled and config.runtime_secrets.connector_id:
-        parser.error("Organization connectors require --secret-store-worker")
-    if args.health:
+        raise typer.BadParameter("Organization connectors require --secret-store-worker")
+    if health:
         report = anyio.run(build_and_emit_health_report, config)
-        if args.json:
+        if as_json:
             print(json.dumps(report, indent=2, sort_keys=True))
         else:
             print(format_health_summary(report))
         raise SystemExit(health_exit_code(report))
-    if args.warm_tools_cache:
+    if warm_tools_cache:
         anyio.run(warm_tools_cache, config)
         return
-    if args.transport == "stdio":
-        anyio.run(run_stdio, config, args.capture_path, config_path, os.name == "posix")
+    if transport == Transport.stdio:
+        anyio.run(run_stdio, config, capture_path, config_path, os.name == "posix")
         return
 
     app = create_app(config)
@@ -138,6 +133,8 @@ async def run_stdio(
 
     router = ToolRouter(config)
     server = LocalProxyMCPApp(config, router).server
+    if router.registry_client is not None and router.registry_client.content_inspection_enabled:
+        initialize_inspection()
     terminating = False
 
     async def receive_termination(signals, cancel_scope: anyio.CancelScope) -> None:
@@ -175,7 +172,7 @@ async def run_stdio(
                         if router.device_heartbeat_enabled():
                             task_group.start_soon(router.run_device_heartbeat_loop)
                         if router.managed_events_enabled():
-                            task_group.start_soon(router.run_managed_event_loop)
+                            task_group.start_soon(router.run_managed_event_loop, True)
                         try:
                             await router.emit_lifecycle_event("runner_started")
                             await server.run(captured_read_stream, write_stream, server.create_initialization_options())
@@ -198,7 +195,3 @@ async def run_stdio(
                 # Preserve normal signal exit even if the peer keeps stdin open.
                 # The product shutdown above has already completed.
                 signal.raise_signal(signal.SIGTERM)
-
-
-if __name__ == "__main__":
-    main()

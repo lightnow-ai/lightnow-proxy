@@ -1,54 +1,82 @@
-# Client source gates and release reuse
+# Client checks and native releases
 
-CLI and Proxy remain native FeatureStack `clientArtifacts`; their PR wheel
-manifest, Actions run/attempt, exact head/checkout revisions and wheel digest
-remain unchanged. FeatureStack baseline integration and Kargo native acceptance
-continue to consume those immutable tested distributions.
+## Source checks
 
-Every selected Python version executes the entire source suite. Documentation
-changes select Python 3.12, ordinary Python changes select 3.11 and 3.12, and
-security/configuration/runtime/dependency/build/CI changes select all three
-supported versions. Unknown paths and main builds select all three. This reduces
-compatibility duplication without weakening the principal source suite.
+Every selected Python version runs the entire test suite. Documentation changes
+select Python 3.12. Ordinary Python changes select 3.11 and 3.12. Security,
+configuration, runtime, dependency, build and CI changes select all versions in
+the matrix. Main builds and unknown paths also select the full matrix.
 
-All selected source suites use `uv run --locked` with uv 0.11.26. The runtime
-Docker image uses the same committed lock with `uv sync --locked --no-dev
---no-editable` and the official digest-pinned uv binary. It keeps the installed
-entry point, Tini and non-root identity; a lock update cannot silently resolve a
-different environment for the image. Runtime startup still belongs to Jenkins.
+CI installs the locked development dependencies with uv. Pytest records native
+node IDs in JUnit. Collection and execution must match exactly with zero skips.
+Allure checks the full inventory for failed and broken cases. Source CI also
+tests the release controls without any publishing credentials.
 
-The release resolver's existing fixtures additionally run under the exact
-github-script 9.0.0 action in normal source CI, without release permissions or
-real API calls. The action supplies native Octokit/context/core; the fixture
-replaces only the workflow-run response and checks the same exact-source
-success/wait/failure cases. Package publication waits for this contract too.
-Only this tested 8-to-9.0.0 release-action update and root uv lock maintenance
-gain automerge; all other existing review boundaries remain.
+Run the release checks locally from the repository root with Node.js 24 and uv.
 
-Pytest's public collection hook records native node IDs in independent JUnit.
-Collection and execution must match exactly; the current reviewed skip baseline
-is empty. Native Allure 3.33 gates zero failed/broken cases and requires the
-entire discovered required count to pass. Raw pytest errors also block package
-publication. Original results use Allure's native ZIP packer; report HTML is
-compressed once and uploaded with collection and JUnit evidence.
+```sh
+uv run --locked --extra dev python -m unittest discover -s ci -p 'test_*.py'
+node --test ci/test-*.cjs
+actionlint .github/workflows/*.yml
+```
 
-A tag release waits for successful main CI at exactly the tag commit, downloads
-that run's checked wheel and sdist, checks tag/package identity and forwards the
-same bytes to GitHub and PyPI. There is no tag test/build fallback. Expired or
-missing source artifacts require an explicit source CI rerun. Keep successful
-main artifacts retained until release publication; this uses the repository's
-Actions artifact retention policy. PR artifacts retain their existing schema.
+## Preparing a signed candidate
 
-Proxy Jenkins separately builds its actual runtime Docker image and executes
-its installed entry point smoke. Source pytest belongs to Actions; it previously
-copied source into the runtime image and installed a separate dev environment,
-so that duplicate suite did not validate the installed image distribution.
+Each release uses three previously tested CPython 3.11 ABI3 wheels, one each for
+macOS 14+ arm64, Linux x86-64 with glibc 2.34+ and Windows x64. Keep the
+native build evidence and review its origin, installation results, source tree
+and wheel digests before signing. An independently controlled release signer
+attests to those exact bytes. Keep the private key outside this repository and
+its workflows.
 
-Before building that image, Jenkins archives `checkout-source-v1.json` with
-`schemaVersion: 1`, `repository`, native `jobFullName` and integer `buildNumber`,
-plus the actual Git `revision` and ordered `parents`. It records the checkout's
-commit object, including a locally created merge, rather than a current remote
-merge reference. The receipt is written and archived in an owned Jenkins
-temporary subdirectory outside the Docker context and removed afterwards.
-Only builds that publish this artifact provide this parent evidence; historical
-builds without it remain unverified.
+Use a clean checkout of the reviewed revision. Copy the three wheels and the
+original `CLIENT_TREE` from the approved builder to an empty staging directory.
+`CLIENT_TREE` contains the Git tree ID of the client checkout with a trailing
+line feed. The same source tree can be transferred without sharing commit
+history. Compare the tree to the reviewed client and the three SHA-256 values
+to the approved build record. Stop on any difference.
+
+```sh
+set -eu
+git rev-parse 'HEAD^{tree}' | cmp - candidate/CLIENT_TREE
+(cd candidate && export LC_ALL=C && sha256sum -- *.whl CLIENT_TREE > SHA256SUMS)
+cat candidate/SHA256SUMS
+```
+
+Use a bytewise sort for wheel names and the standard `sha256sum` two-space
+separator. Sign the complete four-line `SHA256SUMS` file with Ed25519 to
+produce `SHA256SUMS.sig`. For each wheel, also sign just its checksum line,
+including the final line feed, to produce `<wheel filename>.sig`. The client
+uses these detached signatures for individual wheel verification. All four
+signatures are raw 64-byte values.
+
+Verify the nine files against a trusted PEM public key obtained independently
+of the candidate. Replace the version and key path as needed.
+
+```sh
+uv run --locked python ci/check_release.py candidate --tag v2.0.0 --public-key /path/to/release.pub
+```
+
+## Verification and publication
+
+1. Configure the protected `native-wheels` environment with the independently
+   verified Ed25519 PEM in `WHEEL_SIGNING_PUBLIC_KEY`. Limit access to the
+   protected main branch and release tags. Configure PyPI Trusted Publishing
+   for `release.yml` and the protected `pypi` environment.
+2. Stage the nine verified files as assets on one unpublished draft with tag
+   name `candidate-v2.0.0` for version 2.0.0. Keep this staging draft separate
+   from the final release.
+3. Run **Release** manually on `main` to validate the candidate. Manual runs
+   cannot publish. The workflow requires a successful main CI run for the
+   exact commit, verifies all signatures, compares the source tree, checks
+   each packaged module and protocol against the checkout and runs Twine.
+4. Only after approval, create the release tag for that same commit in the
+   public `lightnow-ai/lightnow-proxy` repository. Release Please prepares
+   version PRs only. The tag must match the package and Registry versions.
+5. The tag workflow repeats verification and forwards the unchanged wheels
+   to PyPI. After PyPI succeeds, the remaining jobs publish the signed files
+   on GitHub, publish the Registry metadata and request a Homebrew update.
+   Verify each downstream result separately.
+
+A missing candidate, signing key, signature or successful main CI blocks
+publication. The release workflow never rebuilds packages.

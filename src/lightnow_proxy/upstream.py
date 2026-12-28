@@ -48,9 +48,9 @@ class UpstreamMCPClient:
         self.suppress_stdio_stderr = suppress_stdio_stderr
 
     @asynccontextmanager
-    async def session(self, config: UpstreamConfig) -> AsyncIterator[Client]:
+    async def session(self, config: UpstreamConfig, *, suppress_stdio_stderr: bool = False) -> AsyncIterator[Client]:
         if config.transport == "stdio":
-            async with self._stdio_session(config) as session:
+            async with self._stdio_session(config, suppress_stdio_stderr=suppress_stdio_stderr) as session:
                 yield session
             return
 
@@ -67,7 +67,7 @@ class UpstreamMCPClient:
                 yield client
 
     @asynccontextmanager
-    async def _stdio_session(self, config: UpstreamConfig) -> AsyncIterator[Client]:
+    async def _stdio_session(self, config: UpstreamConfig, *, suppress_stdio_stderr: bool = False) -> AsyncIterator[Client]:
         if not config.command:
             raise ValueError("stdio upstream requires command")
 
@@ -80,7 +80,7 @@ class UpstreamMCPClient:
             env=config.resolved_env() or None,
             cwd=config.cwd,
         )
-        if self.suppress_stdio_stderr:
+        if self.suppress_stdio_stderr or suppress_stdio_stderr:
             with open(os.devnull, "w", encoding="utf-8") as errlog:
                 async with self._stdio_client_session(parameters, config, errlog) as session:
                     yield session
@@ -160,7 +160,9 @@ class UpstreamMCPClient:
         *,
         authorize: Callable[[ToolInventory], Awaitable[None]] | None = None,
     ) -> CallToolResult:
-        async with self.session(config) as client:
+        # A managed session can emit original arguments/results on stderr even
+        # before authorization. Keep that arbitrary child output out of logs.
+        async with self.session(config, suppress_stdio_stderr=authorize is not None) as client:
             if authorize is not None:
                 await authorize(await self.discover_tools(client))
                 # The documented session API sends once. The high-level client

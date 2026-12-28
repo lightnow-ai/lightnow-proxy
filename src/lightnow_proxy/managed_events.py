@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 import json
 import os
+from lightnow_proxy.private_files import prepare_database
 from pathlib import Path
 import sqlite3
 from time import monotonic, time
@@ -15,6 +16,7 @@ from uuid import uuid4
 from filelock import FileLock, Timeout
 
 from lightnow_proxy.registry import ManagedRuntime
+from lightnow_proxy.mcp_content import McpInspectionUnavailable, validate_call_evidence
 
 MAX_PENDING_CALLS = 2000
 MAX_REPORT_RECEIPTS = 2000
@@ -47,10 +49,9 @@ class ManagedEventOutbox:
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             if path.parent.is_symlink() or path.is_symlink():
                 raise EvidenceStoreError()
-            path.parent.chmod(0o700)
-            fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
-            os.fchmod(fd, 0o600)
-            os.close(fd)
+            if os.name != "nt":
+                path.parent.chmod(0o700)
+            prepare_database(path)
             with closing(self._connect()) as db, db:
                 db.executescript("""
                     CREATE TABLE IF NOT EXISTS calls (
@@ -177,8 +178,20 @@ class ManagedEventOutbox:
         db.execute("INSERT INTO events(id,call_id,payload) VALUES(?,?,?)", (event["id"], call_id, json.dumps(event)))
         db.execute("UPDATE calls SET phase=? WHERE id=?", (phase, call_id))
 
-    def record(self, call: ManagedCall, phase: str, reason: str | None = None) -> None:
+    def record(self, call: ManagedCall, phase: str, reason: str | None = None, *, content_inspection: dict | None = None) -> None:
         terminal = phase in {"denied", "runtime_failed", "succeeded", "upstream_failed", "outcome_unknown"}
+        if content_inspection is not None:
+            if not call.observation_id or not call.original_tool_name:
+                raise EvidenceStoreError()
+            try:
+                content_inspection = validate_call_evidence(content_inspection)
+            except McpInspectionUnavailable:
+                raise EvidenceStoreError() from None
+            delivery = content_inspection["result_delivery"]
+            expected = ({"released", "withheld"} if phase in {"succeeded", "upstream_failed"}
+                        else {"unknown"} if phase == "outcome_unknown" else {"not_produced"})
+            if not terminal or delivery not in expected:
+                raise EvidenceStoreError()
         try:
             with closing(self._connect()) as db, db:
                 row = db.execute("SELECT base,terminal FROM calls WHERE id=?", (call.id,)).fetchone()
@@ -192,7 +205,8 @@ class ManagedEventOutbox:
                 db.execute("UPDATE calls SET base=? WHERE id=?", (json.dumps(base), call.id))
                 if phase in {"succeeded", "upstream_failed"}:
                     self._append(db, call.id, base, "dispatched")
-                self._append(db, call.id, base, phase, reason, int((monotonic() - call.started) * 1000) if terminal else None)
+                final = base if content_inspection is None else {**base, "content_inspection": content_inspection}
+                self._append(db, call.id, final, phase, reason, int((monotonic() - call.started) * 1000) if terminal else None)
                 if terminal:
                     db.execute("UPDATE calls SET terminal=1 WHERE id=?", (call.id,))
         except (OSError, sqlite3.Error) as exc:

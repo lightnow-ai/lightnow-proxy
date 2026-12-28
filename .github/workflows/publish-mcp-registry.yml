@@ -1,17 +1,7 @@
 name: Publish to MCP Registry
 
 on:
-  push:
-    branches:
-      - main
-    tags:
-      - "v*"
-    paths:
-      # Bootstrap the already released manifest when this workflow first lands.
-      # GitHub does not evaluate path filters for tag pushes, so future version
-      # tags still publish the exact tagged server.json.
-      - .github/workflows/publish-mcp-registry.yml
-  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -22,6 +12,7 @@ concurrency:
 
 jobs:
   publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'lightnow-ai/lightnow-proxy' && !github.event.repository.private
     name: Publish server metadata
     runs-on: ubuntu-latest
     permissions:
@@ -62,8 +53,7 @@ jobs:
             fi
           fi
 
-          # The tag also starts the PyPI release workflow. Wait for that exact
-          # package version before publishing its Registry metadata.
+          # Wait for the published package to be visible on PyPI.
           curl --fail --silent --show-error \
             --retry 60 --retry-delay 5 --retry-all-errors \
             --max-time 15 --retry-max-time 600 \

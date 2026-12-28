@@ -9,6 +9,7 @@ import json
 import logging
 from pathlib import Path
 import re
+from threading import Event
 from time import monotonic, time
 from typing import Any, Mapping
 from urllib.parse import quote, unquote
@@ -28,11 +29,13 @@ from lightnow_proxy.request_context import get_current_mcp_client_context, get_c
 from lightnow_proxy.upstream import ToolDiscoveryError, ToolInventory, UpstreamMCPClient
 from lightnow_proxy.version_inventory import heartbeat_version_fields
 from lightnow_proxy.secret_worker import SecretStoreWorker
+from lightnow_proxy import mcp_content
 
 logger = logging.getLogger(__name__)
 DEVICE_HEARTBEAT_INTERVAL_SECONDS = 120
 MANAGED_HEARTBEAT_INTERVAL_SECONDS = 15
 MANAGED_EVENT_DRAIN_SECONDS = 2.0
+STDIO_REPORT_GRACE_SECONDS = 0.5
 TELEMETRY_MAX_EVENTS = 128
 TELEMETRY_MAX_BYTES = 1024 * 1024
 TELEMETRY_DRAIN_SECONDS = 2.0
@@ -55,6 +58,14 @@ SENSITIVE_ARGUMENT_KEY_PARTS = {
 
 class ToolRoutingError(Exception):
     pass
+
+
+class McpArgumentsRejected(ToolRoutingError):
+    def __init__(self, evidence: dict):
+        self.evidence = evidence
+        code = {"block": "MCP_ARGUMENTS_CONTENT_BLOCKED", "uninspectable": "MCP_CONTENT_UNINSPECTABLE"}.get(
+            evidence["decision"], "MCP_INSPECTION_UNAVAILABLE")
+        super().__init__(code)
 
 
 def unwrap_error(exc: BaseException) -> BaseException:
@@ -125,6 +136,7 @@ class ToolRouter:
                 config.registry_api,
                 RuntimeSecretResolver(config.runtime_secrets),
                 report_receipt_observer=self._remember_reporter,
+                enable_content_inspection=True,
                 runtime_files_connection_id=(
                     str(config.local_proxy.connection_id)
                     if config.local_proxy.connection_id
@@ -147,6 +159,7 @@ class ToolRouter:
         self._managed_report_error: str | None = None
         self._managed_upload_lock = asyncio.Lock()
         self._managed_events_ready = asyncio.Event()
+        self._stdio_upload_cycle: asyncio.Event | None = None
         self._managed_applications: dict[str, tuple[ManagedRuntime, str]] = {}
         self._managed_application_error: str | None = None
         # Lookup hints contain no configuration or authority. Every hit still
@@ -253,7 +266,7 @@ class ToolRouter:
             if self.registry_client is None:
                 raise ToolRoutingError("MANAGED_CONTROL_PLANE_REQUIRED")
             upstream.managed.assert_current()
-            async with self.upstream_client.session(upstream.config) as client:
+            async with self.upstream_client.session(upstream.config, suppress_stdio_stderr=True) as client:
                 inventory = await self.upstream_client.discover_tools(client)
                 observations: list[str] = []
                 allowed = await self.registry_client.authorize_inventory(upstream.managed, inventory, observed=observations.append)
@@ -428,6 +441,7 @@ class ToolRouter:
             if isinstance(leaf, RegistryApiError) and str(leaf) in {
                 "MANAGED_TOOL_DENIED", "MANAGED_AUTHORITY_EXPIRED", "MANAGED_CONTEXT_MISMATCH",
                 "MANAGED_RUNTIME_NOT_READY", "INVALID_MANAGED_CONTEXT", "INVALID_TOOL_AUTHORIZATION", "MANAGED_ASSIGNMENT_UNAVAILABLE",
+                "MCP_INSPECTION_UNAVAILABLE",
             }:
                 # Expected managed decisions use the existing downstream MCP
                 # tool-error path, including through native SDK task groups.
@@ -491,7 +505,24 @@ class ToolRouter:
             outbox.record(call, phase, code)
         finally:
             call.release()
-            self._managed_events_ready.set()
+            await self._notify_managed_outcome()
+
+    async def _inspect_mcp_content(self, value, context, *, result: bool = False) -> dict:
+        cancelled = Event()
+        check = mcp_content.inspect_result if result else mcp_content.inspect_arguments
+        try:
+            async with asyncio.timeout(mcp_content.MAX_SCAN_SECONDS):
+                return await asyncio.to_thread(check, value, context, is_active=lambda: not cancelled.is_set())
+        except Exception:
+            return mcp_content.failure_evidence(context)
+        finally:
+            cancelled.set()
+
+    @staticmethod
+    def _content_error(code: str, call_id: str, *, executed: bool = False) -> CallToolResult:
+        message = ("The tool has already executed; LightNow withheld its result. Do not retry the tool automatically."
+                   if executed else "LightNow stopped the tool before dispatch under content inspection.")
+        return CallToolResult(is_error=True, content=[TextContent(type="text", text=f"{code}: {message} Reference: {call_id}")])
 
     async def _call_managed_tool(self, upstream: ProfileUpstream, tool_name: str, arguments: dict[str, Any], *, reserved: bool = False) -> CallToolResult:
         managed = upstream.managed
@@ -500,11 +531,14 @@ class ToolRouter:
         identity = await self.registry_client.managed_report_identity(refresh_tokens=False)
         outbox = self._event_outbox()
         call = outbox.begin(managed, identity, reserved=reserved)
+        inspection = None
+        argument_evidence = None
         self._managed_events_ready.set()
         try:
             managed.assert_current()
 
             async def authorize(inventory: ToolInventory) -> None:
+                nonlocal inspection, argument_evidence
                 def observed(observation_id: str) -> None:
                     call.observation_id = observation_id
                     if any(tool.name == tool_name for tool in inventory.tools):
@@ -513,8 +547,13 @@ class ToolRouter:
                 def reported(proof: str) -> None:
                     call.reporting_proof = proof
 
+                def inspected(context: mcp_content.McpContentContext) -> None:
+                    nonlocal inspection
+                    inspection = context
+
                 try:
-                    await self.registry_client.authorize_inventory(managed, inventory, tool_name, observed=observed, reported=reported)
+                    await self.registry_client.authorize_inventory(managed, inventory, tool_name,
+                        observed=observed, reported=reported, inspected=inspected)
                 except ManagedToolDenied:
                     if call.observation_id:
                         self._queue_managed_application(managed, call.observation_id)
@@ -522,6 +561,13 @@ class ToolRouter:
                 managed.assert_current()
                 if call.observation_id:
                     self._queue_managed_application(managed, call.observation_id)
+                if inspection is None:
+                    raise RegistryApiError("MCP_INSPECTION_UNAVAILABLE")
+                if inspection.required:
+                    argument_evidence = await self._inspect_mcp_content(arguments, inspection)
+                    if argument_evidence["decision"] != "allow":
+                        raise McpArgumentsRejected(argument_evidence)
+                managed.assert_current()
                 outbox.record(call, "dispatch_started")
                 try:
                     managed.assert_current()
@@ -532,24 +578,51 @@ class ToolRouter:
             result = await self.upstream_client.call_tool(upstream.config, tool_name, arguments, authorize=authorize)
         except BaseException as exc:
             leaf = unwrap_error(exc)
+            if isinstance(leaf, McpArgumentsRejected):
+                phase = "denied" if leaf.evidence["decision"] == "block" else "runtime_failed"
+                outbox.record(call, phase, str(leaf), content_inspection=mcp_content.call_evidence(
+                    leaf.evidence, None, "not_produced"))
+                return self._content_error(str(leaf), call.id)
             if call.handoff:
-                outbox.record(call, "outcome_unknown", "UPSTREAM_OUTCOME_UNKNOWN")
+                evidence = (mcp_content.call_evidence(argument_evidence, None, "unknown")
+                            if argument_evidence is not None else None)
+                outbox.record(call, "outcome_unknown", "UPSTREAM_OUTCOME_UNKNOWN", content_inspection=evidence)
             elif isinstance(leaf, RegistryApiError) and str(leaf) in {"MANAGED_TOOL_DENIED", "MANAGED_AUTHORITY_EXPIRED"}:
                 outbox.record(call, "denied", leaf.reason_code if isinstance(leaf, ManagedToolDenied) else str(leaf))
+            elif isinstance(leaf, mcp_content.McpInspectionUnavailable):
+                outbox.record(call, "runtime_failed", "MCP_INSPECTION_UNAVAILABLE")
             else:
                 code = str(leaf) if isinstance(leaf, RegistryApiError) and str(leaf) in {
-                    "MANAGED_CONTEXT_MISMATCH", "MANAGED_RUNTIME_NOT_READY",
+                    "MANAGED_CONTEXT_MISMATCH", "MANAGED_RUNTIME_NOT_READY", "MCP_INSPECTION_UNAVAILABLE",
                 } else "EVIDENCE_STORE_UNAVAILABLE" if isinstance(leaf, EvidenceStoreError) else "RUNTIME_START_FAILED"
                 if isinstance(leaf, httpx.HTTPError):
                     code = "CONTROL_PLANE_UNAVAILABLE"
                 outbox.record(call, "runtime_failed", code)
             raise
         else:
-            outbox.record(call, "upstream_failed" if result.is_error else "succeeded", "UPSTREAM_FAILED" if result.is_error else None)
+            phase = "upstream_failed" if result.is_error else "succeeded"
+            reason = "UPSTREAM_FAILED" if result.is_error else None
+            evidence = None
+            withheld = False
+            if inspection is not None and inspection.required:
+                try:
+                    result_evidence = await self._inspect_mcp_content(result, inspection, result=True)
+                except asyncio.CancelledError:
+                    evidence = mcp_content.call_evidence(argument_evidence, mcp_content.failure_evidence(inspection), "withheld")
+                    outbox.record(call, phase, reason, content_inspection=evidence)
+                    raise
+                withheld = result_evidence["decision"] != "allow"
+                evidence = mcp_content.call_evidence(argument_evidence, result_evidence, "withheld" if withheld else "released")
+            try:
+                outbox.record(call, phase, reason, content_inspection=evidence)
+            except EvidenceStoreError:
+                return self._content_error("EVIDENCE_STORE_UNAVAILABLE", call.id, executed=True)
+            if withheld:
+                return self._content_error("MCP_RESULT_CONTENT_WITHHELD", call.id, executed=True)
             return result
         finally:
             call.release()
-            self._managed_events_ready.set()
+            await self._notify_managed_outcome()
 
     async def flush_managed_events(self) -> None:
         if self.registry_client is None or self._managed_upload_lock.locked():
@@ -573,14 +646,35 @@ class ToolRouter:
                 # Exception text can contain URLs, headers or private receipts.
                 self._managed_report_error = "REPORT_DELIVERY_UNAVAILABLE"
 
-    async def run_managed_event_loop(self) -> None:
-        while True:
-            self._managed_events_ready.clear()
-            await self.flush_managed_events()
+    async def _notify_managed_outcome(self) -> None:
+        self._managed_events_ready.set()
+        cycle = self._stdio_upload_cycle
+        task = asyncio.current_task()
+        if cycle is not None and task is not None and not task.cancelling():
+            # A stdio client may kill its proxy as soon as the response arrives.
+            # Bound only our wait, never cancel delivery or replay the tool.
             try:
-                await asyncio.wait_for(self._managed_events_ready.wait(), timeout=5)
+                await asyncio.wait_for(cycle.wait(), timeout=STDIO_REPORT_GRACE_SECONDS)
             except TimeoutError:
                 pass
+
+    async def run_managed_event_loop(self, stdio: bool = False) -> None:
+        try:
+            while True:
+                self._managed_events_ready.clear()
+                # A call finishing during an upload needs the NEXT outbox snapshot.
+                cycle = self._stdio_upload_cycle
+                if stdio:
+                    self._stdio_upload_cycle = asyncio.Event()
+                await self.flush_managed_events()
+                if cycle is not None:
+                    cycle.set()
+                try:
+                    await asyncio.wait_for(self._managed_events_ready.wait(), timeout=5)
+                except TimeoutError:
+                    pass
+        finally:
+            self._stdio_upload_cycle = None
 
     async def close_managed_events(self) -> None:
         # Call after the uploader and request producers have stopped. A short
@@ -604,9 +698,9 @@ class ToolRouter:
             resources: list[Resource] = []
             failures: list[tuple[str, Exception]] = []
             for upstream_name, upstream in upstreams.items():
+                if upstream.managed is not None:
+                    continue
                 try:
-                    if upstream.managed is not None:
-                        raise ToolRoutingError("MANAGED_METHOD_NOT_AUTHORIZED")
                     upstream_resources = await self.upstream_client.list_resources(upstream.config)
                 except Exception as exc:
                     failures.append((upstream_name, exc))
@@ -647,9 +741,9 @@ class ToolRouter:
             templates: list[ResourceTemplate] = []
             failures: list[tuple[str, Exception]] = []
             for upstream_name, upstream in upstreams.items():
+                if upstream.managed is not None:
+                    continue
                 try:
-                    if upstream.managed is not None:
-                        raise ToolRoutingError("MANAGED_METHOD_NOT_AUTHORIZED")
                     upstream_templates = await self.upstream_client.list_resource_templates(upstream.config)
                 except Exception as exc:
                     failures.append((upstream_name, exc))
@@ -1169,7 +1263,7 @@ class ToolRouter:
                 started = monotonic()
                 try:
                     async with asyncio.timeout(30):
-                        async with self.upstream_client.session(resolved.config) as client:
+                        async with self.upstream_client.session(resolved.config, suppress_stdio_stderr=True) as client:
                             inventory = await self.upstream_client.discover_tools(client)
                 except Exception as exc:
                     leaf = unwrap_error(exc)

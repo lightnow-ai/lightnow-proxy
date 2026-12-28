@@ -1,8 +1,8 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.lightnow-ai/lightnow-proxy",
-  "title": "LightNow MCP Proxy",
-  "description": "Connect your AI clients to your MCP servers—securely managed in one place.",
+  "title": "LightNow Proxy",
+  "description": "Connect your AI client to the MCP tools in your LightNow Runtime profile.",
   "icons": [
     {
       "src": "https://docs.lightnow.ai/favicon-192x192.png",
@@ -25,18 +25,25 @@
     "id": "1291018077"
   },
   "websiteUrl": "https://docs.lightnow.ai/getting-started/sync-mcp-clients/",
-  "version": "1.12.3",
+  "version": "2.0.1",
   "packages": [
     {
       "registryType": "pypi",
-      "registryBaseUrl": "https://pypi.org",
       "identifier": "lightnow-proxy",
-      "version": "1.12.3",
+      "version": "2.0.1",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"
       },
       "packageArguments": [
+        {
+          "type": "positional",
+          "value": "proxy"
+        },
+        {
+          "type": "positional",
+          "value": "run"
+        },
         {
           "type": "named",
           "name": "--config",

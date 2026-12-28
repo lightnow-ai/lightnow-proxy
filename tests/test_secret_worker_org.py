@@ -24,6 +24,8 @@ BASE = "https://registry.test/v0.1"
 ISSUER = "https://identity.test/realms/own"
 TOKEN = ISSUER + "/protocol/openid-connect/token"
 
+pytestmark = pytest.mark.usefixtures("inspection_handshake")
+
 
 def configuration(tmp_path, operation):
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -146,12 +148,11 @@ def test_cli_worker_mode_is_outbound_only_and_cannot_start_public_mcp_server(tmp
     monkeypatch.setattr(cli, "run_secret_store_worker", run)
     monkeypatch.setattr(cli, "create_app", lambda *_args: pytest.fail("Headless mode must not create an HTTP app"))
     monkeypatch.setattr(cli.uvicorn, "run", lambda *_args, **_kwargs: pytest.fail("Headless mode must not listen"))
-    monkeypatch.setattr("sys.argv", ["lightnow-proxy", "--secret-store-worker"])
-    cli.main()
+    from typer.testing import CliRunner
+    from lightnow_cli.main import app
+    assert CliRunner().invoke(app, ["proxy", "run", "--secret-store-worker"]).exit_code == 0
     assert ran == [config.runtime_secrets.connector_id]
-    monkeypatch.setattr("sys.argv", ["lightnow-proxy"])
-    with pytest.raises(SystemExit, match="2"):
-        cli.main()
+    assert CliRunner().invoke(app, ["proxy", "run"]).exit_code == 2
 
 
 @pytest.mark.parametrize("extra", [{"use_cli_session": True}, {"client_secret": "not-a-real-secret"}])

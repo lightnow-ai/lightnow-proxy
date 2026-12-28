@@ -1,7 +1,7 @@
 [project]
 name = "lightnow-proxy"
-version = "1.12.3"
-description = "LightNow Local Proxy for centrally managed MCP client configuration"
+version = "2.0.1"
+description = "LightNow client for MCP Gateway and AI Gateway"
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [
@@ -9,36 +9,42 @@ authors = [
 ]
 license = "Apache-2.0"
 keywords = ["lightnow", "mcp", "model-context-protocol", "local-proxy", "proxy"]
-classifiers = [
-  "Development Status :: 5 - Production/Stable",
-  "Intended Audience :: Developers",
-  "Operating System :: OS Independent",
-  "Topic :: Software Development :: Build Tools",
-  "Topic :: Utilities",
-  "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.11",
-  "Programming Language :: Python :: 3.12",
-  "Programming Language :: Python :: 3.13",
-]
 dependencies = [
+  "pywin32==312; sys_platform == 'win32'",
   "mcp[cli]>=2,<3",
+  "anyio>=4.8,<5",
   "httpx>=0.28.1",
   "httpx2>=2.5.0",
   "filelock>=3.16.1",
   "pydantic>=2.8.2",
   "pydantic-settings>=2.6.1",
   "pyjwt[crypto]>=2.10.1",
+  "cryptography>=42",
   "python-dotenv>=1.0.1",
   "pyyaml>=6.0.2",
   "structlog>=24.4.0",
   "uvicorn[standard]>=0.32.0",
   "authlib>=1.9.4,<2",
+  "typer>=0.9.0",
+  "rich>=13.0.0",
+  "jsonschema>=4.17.0",
+  "packaging>=24.0",
+  "truststore>=0.10.0",
+  "detect-secrets==1.5.0",
+  "creditcard-identifier==2.3.0",
+  "email-validator==2.4.0",
+  "presidio-analyzer==2.2.366",
+  "python-stdnum==2.2",
+  "regex==2026.11.30",
+  "protobuf==7.36.2; sys_platform == 'darwin' or sys_platform == 'win32'",
+  "grpcio==1.86.0; sys_platform == 'darwin' or sys_platform == 'win32'",
+  "xds-protos==1.86.0; sys_platform == 'darwin' or sys_platform == 'win32'",
+  "python-multipart==0.0.34; sys_platform == 'darwin' or sys_platform == 'win32'"
 ]
 
 [project.optional-dependencies]
-keyring = [
-  "keyring>=25.6.0",
-]
+keyring = ["keyring>=25.6.0"]
+
 dev = [
   "pytest>=8.3.3",
   "allure-pytest==2.16.2",
@@ -48,7 +54,8 @@ dev = [
 ]
 
 [project.scripts]
-lightnow-proxy = "lightnow_proxy.main:main"
+lightnow = "lightnow_cli.main:cli"
+lightnow-proxy = "lightnow_cli.main:cli"
 
 [project.urls]
 Homepage = "https://github.com/lightnow-ai/lightnow-proxy"
@@ -64,6 +71,7 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 
 [tool.ruff]

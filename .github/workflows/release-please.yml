@@ -12,13 +12,15 @@ permissions:
 
 jobs:
   release-please:
-    name: Open or tag release PR
+    if: github.repository == 'lightnow-ai/lightnow-proxy' && !github.event.repository.private
+    name: Open release PR
     runs-on: ubuntu-latest
 
     steps:
       - name: Run Release Please
         uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5
         with:
+          skip-github-release: true
           token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json

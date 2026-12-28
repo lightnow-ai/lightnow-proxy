@@ -1,4 +1,16 @@
-# LightNow MCP Proxy
+# LightNow Proxy
+
+Connect your AI client to the tools and models you use at work. LightNow Proxy
+runs on your computer. You manage both connections with one command, `lightnow`.
+
+- **MCP Gateway** gives your client access to the tools in your LightNow
+  Runtime profile. Change the profile to choose which servers and tools it can use.
+- **AI Gateway** applies your organization's policies to model requests on
+  configured connections. For example, a policy can replace email addresses
+  before a prompt reaches the model.
+
+You can use either gateway on its own. Connecting MCP tools leaves your model
+connection unchanged.
 
 <!-- mcp-name: io.github.lightnow-ai/lightnow-proxy -->
 
@@ -6,127 +18,79 @@
 [![Official MCP Registry](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fregistry.modelcontextprotocol.io%2Fv0.1%2Fservers%2Fio.github.lightnow-ai%252Flightnow-proxy%2Fversions%2Flatest&query=%24.server.version&label=Official%20MCP%20Registry&logo=modelcontextprotocol)](https://registry.modelcontextprotocol.io/?q=io.github.lightnow-ai%2Flightnow-proxy)
 [![Listed on LightNow](https://lightnow.ai/badge/io.github.lightnow-ai/lightnow-proxy?variant=listed)](https://lightnow.ai/servers/io.github.lightnow-ai/lightnow-proxy)
 
-Connect your AI clients to the MCP servers in your LightNow profiles.
+## Install LightNow
 
-The proxy runs on your computer. Your AI client connects to it, and the proxy
-routes requests to the local or remote MCP servers you configure in LightNow.
-You manage server connections and credentials in LightNow instead of maintaining
-a separate server configuration in each client.
-
-The **LightNow CLI** signs you in and configures your client. The **LightNow
-Proxy** runs the connection whenever the client needs MCP tools.
-
-## Get started
-
-You need a [LightNow account](https://lightnow.ai/), an MCP client, and a Runtime profile containing the
-servers you want to use. Local servers also need their own runtimes, such as
-Node.js, Python or Docker, installed on your computer.
-
-### 1. Install the CLI and proxy
-
-With [uv](https://docs.astral.sh/uv/getting-started/installation/) and Python
-3.11 or later:
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and use
+CPython 3.11 or later. This command installs the CLI, MCP Gateway, AI Gateway
+connections and the native inspection engine together. uv selects the matching
+wheel from [PyPI](https://pypi.org/project/lightnow-proxy/).
 
 ```sh
-uv tool install lightnow-cli
 uv tool install lightnow-proxy
-```
-
-Alternatively, install both with Homebrew:
-
-```sh
-brew tap lightnow-ai/tap
-brew install lightnow-cli lightnow-proxy
-```
-
-Or with [pipx](https://pipx.pypa.io/stable/installation/):
-
-```sh
-pipx install lightnow-cli
-pipx install lightnow-proxy
-```
-
-### 2. Sign in and connect a client
-
-If your client already has MCP servers,
-[import the configuration](https://docs.lightnow.ai/how-to/import-existing-mcp-config)
-into a LightNow profile before syncing. Review the import preview to choose
-which connections to keep.
-
-```sh
+lightnow --version
 lightnow login
-lightnow sync --client codex --local-proxy --profile default
+lightnow context
 ```
 
-Use your profile's name in place of `default` if you have created a different
-profile. The CLI writes the client entry and its proxy configuration. Restart
-the client after syncing, then check its MCP tools list.
-
-The CLI provides Local Proxy configuration for these clients:
-
-| Client | `--client` value |
+| Platform | Required system |
 | --- | --- |
-| Codex | `codex` |
-| Claude Code | `claude-code` |
-| Claude Desktop | `claude-desktop` |
-| Cursor | `cursor` |
-| VS Code | `vscode` |
-| Google Antigravity | `antigravity` |
-| Gemini CLI | `gemini-cli` |
+| macOS | Apple silicon, macOS 14 or later |
+| Linux | x86-64, glibc 2.34 or later |
+| Windows | x64 |
 
-For example, to configure Claude Code:
+For managed deployments, see [installation and verification](https://github.com/lightnow-ai/lightnow-proxy/blob/main/docs/release.md).
+System-wide browser routing on macOS also requires the signed network helper.
+You can use MCP Gateway without it.
+
+Sign in with your [LightNow account](https://lightnow.ai/) in the browser.
+Choose **Personal** for your own tools or your organization for team access.
+If your shell cannot find `lightnow`, run `uv tool update-shell` and open a new terminal.
+
+## Connect MCP tools to Codex
+
+Add a server to your [Runtime profile](https://docs.lightnow.ai/getting-started/integrations-and-runtime-profiles/).
+Local servers may also need Node.js, Python or Docker on your computer.
+
+**Already using MCP servers in Codex?** [Import the connections you want to keep](https://docs.lightnow.ai/how-to/import-existing-mcp-config/)
+before syncing. Sync replaces direct entries in your client configuration.
+Review the changes before confirming and keep the backup file private.
 
 ```sh
-lightnow sync --client claude-code --local-proxy --profile default
-```
-
-See the [client setup guide](https://docs.lightnow.ai/getting-started/sync-mcp-clients)
-for client-specific instructions and configuration paths.
-
-### 3. Check the connection
-
-For the Codex connection created above:
-
-```sh
+lightnow sync --client codex --local-proxy
 lightnow config-status --client codex
-lightnow-proxy --config ~/.lightnow/lightnow-proxy/codex.yaml --health
 ```
 
-`config-status` checks the client setup. `--health` resolves the profile and
-contacts its servers to check tool discovery. It reports `healthy`, `degraded`
-or `failed`, with details for each server. Add `--json` for machine-readable
-output.
+Start a new Codex session and enter `/mcp`. Look for `lightnow` and the tools
+you selected. If you use a profile other than `default`, add `--profile NAME`
+to the sync command.
 
-## Use profiles and organization connections
+For Claude Code, Claude Desktop, Cursor and other clients, follow the
+[client setup guides](https://docs.lightnow.ai/getting-started/sync-mcp-clients/).
 
-Choose which servers a client can use through its Runtime profile in LightNow.
-The available tools come from those servers; the proxy includes no built-in
-business tools. It supports local stdio servers and remote Streamable HTTP
-servers, as well as resources exposed by those servers.
+## Use AI Gateway
 
-To add an organization connection, replace the organization ID and profile name
-with your own values:
+Choose your client in the [model connection guide](https://docs.lightnow.ai/getting-started/model-connections/).
+Your sign-in method and setup steps depend on the client and the connections
+your organization allows.
 
 ```sh
-lightnow sync --client codex --local-proxy \
-  --connection lightnow-team --tenant <organization-id> --profile engineering
+lightnow gateway profiles
+lightnow gateway status
 ```
 
-Sign in with the intended account before syncing. Give each connection a distinct
-`lightnow-…` alias when connecting several accounts or organizations to the same
-client. Existing connections stay bound to the account used to create them.
-
-See [Runtime profiles](https://docs.lightnow.ai/getting-started/integrations-and-runtime-profiles)
-for server selection, credentials and organization access.
+If no connection appears, finish setup for your client first. Once connected,
+send a short prompt without sensitive data. If you have access to **Control
+Plane → Explorer → AI Gateway**, open the request to see which policy applied
+and whether LightNow forwarded it.
 
 ## Activity and privacy
 
 LightNow can show client presence, connection health and MCP request activity in
-the Control Plane. Runtime events include information such as the client,
+the Control Plane. MCP runtime events include information such as the client,
 profile, server, tool name, outcome and duration.
 
 Optional activity capture and tool-argument capture have separate settings.
-Argument capture is enabled by default; credential-like fields are redacted.
+Argument capture is enabled by default. Credential-like fields are redacted.
 Managed connection events omit argument values. Tool results, resource contents
 and resolved credentials are excluded from runtime events.
 
@@ -134,60 +98,30 @@ Managed connections also record the execution metadata required for their audit
 history, independently of optional activity capture. Optional activity reporting
 is best effort, so a missing event does not establish whether a tool ran.
 
-See [Inspect runtime events](https://docs.lightnow.ai/how-to/inspect-runtime-events)
-for the available views and capture settings, and
-[Architecture](https://github.com/lightnow-ai/lightnow-proxy/blob/main/docs/ARCHITECTURE.md) for the request and data flows.
+See [MCP activity](https://docs.lightnow.ai/how-to/inspect-runtime-events/)
+and [AI Gateway decisions](https://docs.lightnow.ai/how-to/investigate-ai-gateway-requests/)
+for details about each type of request.
 
 ## Troubleshooting
 
-| Symptom | What to check |
+| Symptom | Next step |
 | --- | --- |
-| The client cannot start `lightnow-proxy` | Confirm the proxy is installed and available on `PATH`, then sync again and restart the client. |
-| Tools are missing | Check the selected profile, organization access and tool selection in LightNow. Run `--health` against that connection's generated YAML. |
-| A local server cannot start | Check that its executable, runtime and required credentials are available on this computer. |
-| The connection uses an unexpected account | Check which account owns the connection and sync it again under the intended account. |
+| Codex shows no tools | Check the workspace and profile, then run `lightnow config-status --client codex` and restart Codex. |
+| A local MCP server fails to start | Check that the server runtime is on your PATH and that the required credentials are available. |
+| A model request fails | Check the connection with `lightnow gateway status`. Use the request reference, if available, to [investigate the decision](https://docs.lightnow.ai/how-to/investigate-ai-gateway-requests/). |
 
-Named connections have separate proxy files. For the `lightnow-team` example,
-use `~/.lightnow/lightnow-proxy/codex-lightnow-team.yaml` with `--config`.
+Run `lightnow --help` for all commands. See the [CLI guide](https://github.com/lightnow-ai/lightnow-proxy/blob/main/docs/CLI.md)
+for profile and connection settings.
 
-For configuration help, see
-[Manage runtime secrets and config](https://docs.lightnow.ai/how-to/manage-runtime-secrets-and-config).
+## Licenses
 
-## Updates
-
-```sh
-lightnow update --check
-lightnow update
-```
-
-The CLI supports updates for Homebrew, pipx and uv installations. Restart your
-MCP client after updating the proxy.
+The open-source LightNow Proxy client uses the [Apache License 2.0](https://github.com/lightnow-ai/lightnow-proxy/blob/main/LICENSE).
+The compiled inspection engine included in the platform wheels is covered by
+the [ApiTree EULA](https://lightnow.ai/terms). Your organization may keep the
+wheel in an internal package repository and deploy it to multiple devices
+for authorized users. Each wheel includes the third-party license notices.
 
 ## Contributing
 
-Use Python 3.11 or later and uv to work on the source:
-
-```sh
-uv sync --locked --extra dev
-uv run --locked --extra dev ruff check src tests examples
-uv run --locked --extra dev pytest -q
-```
-
-CI and the runtime image use uv 0.11.26 with the committed `uv.lock`; locked
-commands fail if project metadata would require a new resolution. The image
-uses the official digest-pinned uv binary and a non-editable `/app/.venv`
-installation. Its non-root user and Tini entry point are preserved.
-
-Root uv lock maintenance may automerge after the complete selected Python
-compatibility suites and installed runtime smoke pass. Other dependency review
-rules remain unchanged. The exact release `actions/github-script` 8-to-9.0.0
-update is also qualified: normal source CI runs the existing resolver fixtures
-under that action with native Octokit/context/core objects and local API
-responses. Other release actions and newer action versions retain review.
-
-See the [contribution guidelines](https://github.com/lightnow-ai/.github/blob/main/CONTRIBUTING.md)
-and [release guide](https://github.com/lightnow-ai/lightnow-proxy/blob/main/docs/release.md).
-
-## License
-
-[Apache License 2.0](https://github.com/lightnow-ai/lightnow-proxy/blob/main/LICENSE).
+See [how the gateways work](https://github.com/lightnow-ai/lightnow-proxy/blob/main/docs/ARCHITECTURE.md) and [run the client tests](https://github.com/lightnow-ai/lightnow-proxy/blob/main/docs/release.md#source-checks).
+Read the [contribution guidelines](https://github.com/lightnow-ai/.github/blob/main/CONTRIBUTING.md).

@@ -16,7 +16,8 @@ COPY --from=ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c080034
 WORKDIR /app
 RUN useradd -m -u 10001 -s /usr/sbin/nologin appuser
 
-FROM base AS runtime
+# This image checks the client source. Install a platform wheel for managed connections.
+FROM base AS validation
 
 COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
@@ -27,10 +28,5 @@ RUN uv sync --locked --no-dev --no-editable
 ENV PATH="/app/.venv/bin:$PATH"
 
 USER appuser
-EXPOSE 8080
-
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/status', timeout=2).read()"
-
 ENTRYPOINT ["/usr/bin/tini","--"]
-CMD ["lightnow-proxy"]
+CMD ["lightnow", "--help"]
