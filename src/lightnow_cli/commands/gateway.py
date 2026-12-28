@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -43,6 +44,7 @@ class ProfileSummary:
     account: str
     gateway: str
     connection: str
+    workspace: str | None = None
 
 
 app = typer.Typer(
@@ -62,6 +64,49 @@ app.add_typer(gateway_helper.app, name="helper")
 
 def _display(value: str) -> str:
     return "".join(c for c in value if c.isprintable())[:160]
+
+
+def _profile_labels(session: CliSession, tenant: str) -> tuple[str, str | None]:
+    """Use only the bound session for display, even when the CLI changes accounts."""
+    claims = session.token_claims()
+    if claims.get("iss") != session.issuer or claims.get("sub") != session.subject:
+        return "account binding mismatch", None
+
+    def readable(value: object) -> bool:
+        return (
+            isinstance(value, str)
+            and bool(value.strip())
+            and value not in (tenant, session.subject, session.session_id)
+            and not re.search(
+                r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", value, re.I
+            )
+        )
+
+    account = next(
+        (
+            label
+            for label in (
+                claims.get("email"),
+                session.account_label,
+                claims.get("preferred_username"),
+            )
+            if readable(label)
+        ),
+        "saved account",
+    )
+    organizations = claims.get("organization")
+    aliases = (
+        [
+            alias
+            for alias, membership in organizations.items()
+            if isinstance(membership, dict)
+            and membership.get("id") == tenant
+            and readable(alias)
+        ]
+        if isinstance(organizations, dict)
+        else []
+    )
+    return account, _display(aliases[0]) if len(aliases) == 1 else None
 
 
 def local_profiles(*, agents_only: bool = False) -> dict[str, ProfileSummary]:
@@ -95,6 +140,7 @@ def local_profiles(*, agents_only: bool = False) -> dict[str, ProfileSummary]:
             ):
                 raise NativeSetupError("BROWSER_PROFILE_OWNERSHIP_CONFLICT")
             client = SetupClient(match[1])
+            workspace = None
             account = "signed-out account"
             session_id = binding.get("session_id")
             if isinstance(session_id, str) and re.fullmatch(
@@ -112,11 +158,8 @@ def local_profiles(*, agents_only: bool = False) -> dict[str, ProfileSummary]:
                             and session.issuer == binding["issuer"]
                             and session.subject == binding["subject"]
                         ):
-                            username = session.token_claims().get("preferred_username")
-                            account = session.account_label or (
-                                username
-                                if isinstance(username, str)
-                                else "saved account"
+                            account, workspace = _profile_labels(
+                                session, binding["tenant_identifier"]
                             )
                     except RegistryApiError:
                         account = "login metadata unavailable"
@@ -126,6 +169,7 @@ def local_profiles(*, agents_only: bool = False) -> dict[str, ProfileSummary]:
             profiles[directory.name] = ProfileSummary(
                 client=client,
                 account=_display(account),
+                workspace=workspace,
                 gateway=_display(destination),
                 connection=(
                     "System proxy"
@@ -175,6 +219,7 @@ def _show_profiles(
             fields = Table.grid(padding=(0, 2))
             fields.add_column(style="dim")
             fields.add_column(overflow="fold")
+            fields.add_row("Workspace", Text(profile.workspace or "Unavailable"))
             fields.add_row("Gateway", Text(profile.gateway or "Not available"))
             fields.add_row("Connection", Text(profile.connection))
             output.print(fields)
@@ -184,13 +229,16 @@ def _show_profiles(
         title_style="bold",
         title_justify="left",
         box=box.SIMPLE_HEAD,
-        padding=(0, 2),
+        padding=(0, 1),
         show_edge=False,
     )
     if numbered:
         table.add_column("#", justify="right")
     table.add_column("Client", style="bold")
-    table.add_column("Account")
+    table.add_column("Account", overflow="fold")
+    show_workspace = any(p.workspace for p in found.values())
+    if show_workspace:
+        table.add_column("Workspace", overflow="fold")
     show_gateway = len({p.gateway for p in found.values()}) > 1
     if show_gateway:
         table.add_column("Gateway", overflow="fold")
@@ -201,6 +249,8 @@ def _show_profiles(
             BROWSER_LABELS[profile.client],
             profile.account,
         ]
+        if show_workspace:
+            values.append(profile.workspace or "Unavailable")
         if show_gateway:
             values.append(profile.gateway or "Not available")
         if states is not None:
@@ -274,14 +324,25 @@ def select_profile(
         _show_profiles(
             profiles, title="Choose a connection", output=err_console, numbered=True
         )
-        if len(set(profiles.values())) != len(profiles):
+        # Only the columns visible in the picker can disambiguate a choice.
+        rows = [
+            (
+                p.client,
+                p.account,
+                p.workspace or "Unavailable",
+                p.gateway or "Not available",
+            )
+            for p in profiles.values()
+        ]
+        counts = Counter(rows)
+        unique = [str(n) for n, row in enumerate(rows, 1) if counts[row] == 1]
+        if len(unique) != len(choices):
             typer.echo(
-                "These saved connections have identical display information. "
-                "Organization names are missing from their enrollment metadata; "
-                "a connection cannot be selected safely by name.",
+                "Connections with identical display information cannot be selected safely.",
                 err=True,
             )
-            raise typer.Exit(2)
+            if not unique:
+                raise typer.Exit(2)
         if not sys.stdin.isatty():
             typer.echo(
                 "More than one connection matches. Use --client to narrow the selection, "
@@ -291,7 +352,7 @@ def select_profile(
             raise typer.Exit(2)
         selected_index = IntPrompt.ask(
             "Choose a connection",
-            choices=[str(index) for index in range(1, len(choices) + 1)],
+            choices=unique,
             console=err_console,
         )
         selected = choices[selected_index - 1]
@@ -354,6 +415,13 @@ def status() -> None:
             err=True,
         )
         raise typer.Exit(1) from None
+    if found:
+        err_console.print(
+            "Signing in to the CLI does not switch a saved proxy account."
+        )
+        command_hints(
+            err_console, ("lightnow status", "Compare the current CLI account")
+        )
     if found and any(state == "registered" for state in states.values()):
         err_console.print("Registration does not verify Gateway health.")
 
