@@ -26,7 +26,7 @@ connections and the native inspection engine together. uv selects the matching
 wheel from [PyPI](https://pypi.org/project/lightnow-proxy/).
 
 ```sh
-uv tool install lightnow-proxy==2.0.0
+uv tool install lightnow-proxy
 lightnow --version
 lightnow login
 lightnow context

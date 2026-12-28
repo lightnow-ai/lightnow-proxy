@@ -55,6 +55,7 @@ dev = [
 
 [project.scripts]
 lightnow = "lightnow_cli.main:cli"
+lightnow-proxy = "lightnow_cli.main:cli"
 
 [project.urls]
 Homepage = "https://github.com/lightnow-ai/lightnow-proxy"

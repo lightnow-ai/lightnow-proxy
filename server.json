@@ -29,7 +29,6 @@
   "packages": [
     {
       "registryType": "pypi",
-      "registryBaseUrl": "https://pypi.org",
       "identifier": "lightnow-proxy",
       "version": "2.0.0",
       "runtimeHint": "uvx",
@@ -37,11 +36,6 @@
         "type": "stdio"
       },
       "packageArguments": [
-        {
-          "type": "positional",
-          "valueHint": "script_name",
-          "value": "lightnow"
-        },
         {
           "type": "positional",
           "value": "proxy"

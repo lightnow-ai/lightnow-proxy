@@ -37,7 +37,10 @@ class ReleaseTests(unittest.TestCase):
             archive.writestr(info + "RECORD", "")
             archive.writestr(info + "WHEEL", f"Root-Is-Purelib: false\nTag: {metadata_tag or tag}\n")
             archive.writestr(info + "METADATA", "Name: lightnow-proxy\nVersion: 2.0.0\n")
-            archive.writestr(info + "entry_points.txt", f"[console_scripts]\n{command} = lightnow_cli.main:cli\n")
+            archive.writestr(info + "entry_points.txt", (
+                f"[console_scripts]\n{command} = lightnow_cli.main:cli\n"
+                "lightnow-proxy = lightnow_cli.main:cli\n"
+            ))
             for name in ("LICENSE", "ApiTree-EULA.txt", "presidio-analyzer-2.2.366.MIT", "gitleaks.MIT", "cargo.txt"):
                 archive.writestr(info + "licenses/" + name, "notice")
             if extra:
