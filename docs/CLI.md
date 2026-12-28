@@ -50,20 +50,36 @@ lightnow gateway start
 lightnow gateway stop
 ```
 
-`profiles` shows a compact table of clients and their saved accounts. Use
-`--details` to inspect Gateway destinations and whether a connection uses a
-dedicated browser, an existing browser or the macOS system proxy. Use `--json`
-for structured connection information. Local inventory and login-item
-removal work without renewing the sign-in. Account labels are for display only. LightNow checks your session and workspace access before connecting.
+Compare `lightnow status` (current CLI account and workspace) with
+`lightnow gateway status` (saved proxy login items on macOS). Signing in with
+`lightnow login` changes the CLI account. Use `lightnow login --session-only`
+to save another session while keeping your current CLI selection. Both commands
+leave existing browser connections bound to their original accounts.
 
-Commands automatically select the only matching connection. With multiple
-connections, an interactive terminal offers numbered choices. Scripts can use
-`--client` when that identifies a single connection.
-Connections with identical display information cannot be selected blindly.
-To choose a client, use:
+`lightnow gateway profiles` lists all saved browser connections. It shows the
+email when available and the workspace alias from the saved session when it
+matches a single organization. An unknown workspace in `--details` appears as `Unavailable`
+(`null` in `--json`). Use `--details` to see destinations and connection types.
+Listing profiles works offline. LightNow checks access when you connect.
+
+With multiple matches, select a distinct row in the interactive prompt.
+Scripts can use `--client` if it identifies one connection. If two rows look
+identical, you can still select any other distinct row.
+
+To switch accounts on a CLI-managed macOS proxy, stop the old connection
+and select the intended account when starting the enrolled replacement.
+Check the network routing with `lightnow gateway helper status`.
 
 ```sh
+lightnow gateway stop --client macos-proxy
 lightnow gateway start --client macos-proxy --network-service Wi-Fi
+lightnow gateway helper status
+```
+
+For a dedicated Chrome connection or a Claude-only macOS proxy, use the
+corresponding command below.
+
+```sh
 lightnow gateway open --client chrome --expires-at "$LIGHTNOW_BROWSER_EXPIRY"
 lightnow gateway start --client macos-proxy --network-service Wi-Fi --claude-web --no-chatgpt-web
 ```
