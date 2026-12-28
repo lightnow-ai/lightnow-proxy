@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.0.1](https://github.com/lightnow-ai/lightnow-proxy/compare/v2.0.0...v2.0.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* expose the package name as a portable uvx entry point ([#129](https://github.com/lightnow-ai/lightnow-proxy/issues/129)) ([54c4259](https://github.com/lightnow-ai/lightnow-proxy/commit/54c425917cd80699f31d3a1c4cd2dbfc409db906))
+* **registry:** declare the lightnow console without a runtime input ([#127](https://github.com/lightnow-ai/lightnow-proxy/issues/127)) ([486606c](https://github.com/lightnow-ai/lightnow-proxy/commit/486606c4a2d10d1b74c985fa3119be67db3784a4))
+
 ## 2.0.0
 
 - One command, `lightnow`, manages both MCP Gateway and AI Gateway. Use `lightnow proxy run` to start the MCP proxy.
