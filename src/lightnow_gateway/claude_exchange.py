@@ -31,6 +31,7 @@ class _Turn:
     user: bytes
     scope: bytes
     parent: bytes | None
+    prompt_tag: bytes | None
     previous: "_Turn | None" = None
 
 
@@ -75,12 +76,23 @@ class ClaudeExchange(Attachments):
         key = self._tag(owner.hex(), conversation, slot.assistant_message)
         echo = self._tag(owner.hex(), conversation, slot.message)
         parent = self._tag(owner.hex(), conversation, slot.parent) if slot.parent else None
+        # Bind an echo to the filtered send without retaining the prompt.
+        prompt_tag = self._tag(slot.text) if originals and "{" in slot.text else None
         self.expire()
         with self._lock:
             if not originals and not any(t.scope == scope and t.originals for t in self.turns.values()):
                 return
             _require(len(self.turns) <= 62 and key != echo and key not in self.turns and echo not in self.turns)
-            self.turns[key] = self.turns[echo] = _Turn(time.monotonic() + 300, originals, echo, scope, parent)
+            self.turns[key] = self.turns[echo] = _Turn(
+                time.monotonic() + 300, originals, echo, scope, parent, prompt_tag
+            )
+
+    def matches_echo(self, owner, conversation, message, text):
+        key = self._tag(owner.hex(), conversation, message)
+        with self._lock:
+            turn = self.turns.get(key)
+            return bool(turn and turn.user == key and turn.expires > time.monotonic()
+                        and turn.prompt_tag and hmac.compare_digest(turn.prompt_tag, self._tag(text)))
 
     def link(self, owner, conversation, message, parent):
         # Chrome normally supplies the parent only in the user echo. Never
@@ -214,7 +226,8 @@ class ClaudeExchange(Attachments):
                      and headers.get("connect-content-encoding", "identity") in ("identity", "gzip"))
             timeline = Timeline(conversation, lambda assistant, parent: self.lookup(owner, conversation, assistant, parent),
                                 headers.get("connect-content-encoding") == "gzip",
-                                lambda user, parent: self.link(owner, conversation, user, parent))
+                                lambda user, parent: self.link(owner, conversation, user, parent),
+                                lambda user, text: self.matches_echo(owner, conversation, user, text))
             reply = messages.ProcessingResponse(response_headers={"response": {"header_mutation": {
                 "remove_headers": ["content-length"]}}})
             if headers["content-type"] == "text/event-stream":

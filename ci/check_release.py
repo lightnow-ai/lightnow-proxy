@@ -11,7 +11,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
-from lightnow_cli.client_artifact import WHEEL_LIMIT, _verify_wheel
+from lightnow_cli.client_artifact import ENTRYPOINTS, WHEEL_LIMIT, _verify_wheel
 
 PLATFORMS = ("macosx_14_0_arm64", "manylinux_2_34_x86_64", "win_amd64")
 LOADER = "lightnow_gateway/inspection_engine.py"
@@ -89,7 +89,7 @@ def main():
     if (
         args.tag != f"v{version}"
         or project["name"] != "lightnow-proxy"
-        or project["scripts"] != {"lightnow": "lightnow_cli.main:cli"}
+        or project["scripts"] != ENTRYPOINTS
         or server["version"] != version
         or server["name"] != "io.github.lightnow-ai/lightnow-proxy"
         or [(p["identifier"], p["version"]) for p in server["packages"]] != [("lightnow-proxy", version)]

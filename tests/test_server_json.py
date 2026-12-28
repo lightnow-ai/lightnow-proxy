@@ -26,7 +26,7 @@ def test_registry_listing_matches_package_release() -> None:
     }
     assert listing["websiteUrl"] == "https://docs.lightnow.ai/getting-started/sync-mcp-clients/"
     assert package["registryType"] == "pypi"
-    assert package["registryBaseUrl"] == "https://pypi.org"
+    assert "registryBaseUrl" not in package
     assert package["identifier"] == "lightnow-proxy"
     assert package["version"] == __version__
     assert package["runtimeHint"] == "uvx"
@@ -36,11 +36,12 @@ def test_registry_listing_matches_package_release() -> None:
 def test_registry_listing_requires_a_real_lightnow_profile() -> None:
     listing = load_listing()
     package = listing["packages"][0]
-    assert package["runtimeArguments"] == [{"type": "named", "name": "--from", "isRequired": True}]
-    assert package["packageArguments"][:3] == [
-        {"type": "positional", "value": v} for v in ("lightnow", "proxy", "run")
+    assert "runtimeArguments" not in package
+    assert package["packageArguments"][:2] == [
+        {"type": "positional", "value": "proxy"},
+        {"type": "positional", "value": "run"},
     ]
-    package_arguments = package["packageArguments"][3:]
+    package_arguments = package["packageArguments"][2:]
     config_argument = next(argument for argument in package_arguments if argument["name"] == "--config")
     transport_argument = next(argument for argument in package_arguments if argument["name"] == "--transport")
 

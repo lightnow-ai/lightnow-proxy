@@ -20,10 +20,12 @@ class Timeline:
     """The stream can predate the action. Resolve each turn against the live session."""
 
     def __init__(self, conversation: str, lookup: Callable[[str, str], dict[str, str] | None], gzip_allowed: bool,
-                 link: Callable[[str, str], None] | None = None):
+                 link: Callable[[str, str], None] | None = None,
+                 matches_echo: Callable[[str, str], bool] | None = None):
         self.conversation = conversation
         self.lookup = lookup
         self.link = link
+        self.matches_echo = matches_echo
         self.gzip_allowed = gzip_allowed
         self.messages = {}
         self.groups = {}
@@ -91,7 +93,9 @@ class Timeline:
         restore.originals = originals
         try:
             text = getattr(part, field)
-            restored = restore(text, final)
+            verified_echo = (final and not self.messages[message] and "{" in text
+                             and self.matches_echo is not None and self.matches_echo(message, text))
+            restored = restore(text, final, verified_echo=verified_echo)
             if text == restored:
                 return False
             setattr(part, field, restored)

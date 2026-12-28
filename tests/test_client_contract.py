@@ -14,10 +14,13 @@ from lightnow_gateway.text_restoration import Restorer
 from lightnow_proxy import __version__, mcp_content
 
 
-def test_single_entry_point():
+def test_package_name_alias_runs_the_same_cli():
     project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())["project"]
     assert project["version"] == __version__
-    assert project["scripts"] == {"lightnow": "lightnow_cli.main:cli"}
+    assert project["scripts"] == {
+        "lightnow": "lightnow_cli.main:cli",
+        "lightnow-proxy": "lightnow_cli.main:cli",
+    }
 
 
 @pytest.mark.parametrize("command", ["login", "gateway configure", "gateway helper install", "proxy run", "update"])
