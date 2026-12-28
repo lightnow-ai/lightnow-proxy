@@ -27,6 +27,7 @@ from packaging.version import Version
 PACKAGE = "lightnow-proxy"
 ENTRYPOINTS = {
     "lightnow": "lightnow_cli.main:cli",
+    "lightnow-proxy": "lightnow_cli.main:cli",
 }
 PUBLIC_REPOSITORY = "lightnow-ai/lightnow-proxy"
 SCHEMA = "platform.lightnow.ai/feature-stack-client-artifact/v1"
@@ -258,4 +259,4 @@ def _verify_wheel(
         or config.has_section("gui_scripts")
         or config.defaults()
     ):
-        raise ValueError("Candidate wheel must provide only the lightnow command")
+        raise ValueError("Candidate wheel must provide exactly lightnow and its lightnow-proxy alias")
