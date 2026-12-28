@@ -4,6 +4,8 @@ import re
 from hashlib import sha256
 
 TOKEN = re.compile(r"\[P2_[0-9a-f]{32}\]")
+# Only a standalone, brace-delimited alias in the exact local user echo.
+_BRACED_ALIAS = re.compile(r"(?<!\S)\{" + TOKEN.pattern + r"\}(?=[.,!?;:]?(?:\s|$))")
 # Never interpolate into markup, links, code, templates, or structured output.
 # Reject active contexts in the model's template. Original values can contain
 # literal punctuation (e.g. '<' in MRZ lines and braces in personal records).
@@ -25,7 +27,7 @@ class Restorer:
     def matches(self, text):
         return sha256(text.encode()).digest() == self.digest.digest()
 
-    def __call__(self, delta, final=False):
+    def __call__(self, delta, final=False, *, verified_echo=False):
         self.digest.update(delta.encode())
         text = self.pending + delta
         self.pending = ""
@@ -40,7 +42,9 @@ class Restorer:
         if "/" in text and UNSAFE_SLASH.search(self.previous + text):
             raise ValueError("Unsafe response")
         self.previous = text[-1:] or self.previous
-        plain = TOKEN.sub("", text)
+        # Keep the byte cost of both delimiters. Substitute in the original text below.
+        template = _BRACED_ALIAS.sub("  ", text) if verified_echo and final else text
+        plain = TOKEN.sub("", template)
         if "P2_" in self.marker + plain or UNSAFE_TEMPLATE.search(plain) or UNSAFE_TEXT.search(plain):
             raise ValueError("Unsafe response")
         self.marker = (self.marker + plain)[-2:]
