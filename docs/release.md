@@ -3,8 +3,9 @@
 ## Install the client
 
 Follow the [installation instructions](../README.md#install-lightnow) for
-the supported platforms. The PyPI project is `lightnow-proxy`. Its single
-executable is `lightnow`. The package includes the native inspection engine.
+the supported platforms. The PyPI project is `lightnow-proxy`. Use `lightnow` for
+interactive commands. MCP clients using `uvx` can invoke the same CLI by its
+package name, `lightnow-proxy`. The wheel includes the native inspection engine.
 The hosted AI Gateway runs at LightNow.
 
 ## Managed deployments
@@ -20,7 +21,7 @@ For example, on a machine that has access to a complete local wheel directory,
 run the following commands from its parent directory.
 
 ```sh
-uv tool install --no-index --find-links ./wheels lightnow-proxy==2.0.0
+uv tool install --no-index --find-links ./wheels lightnow-proxy
 lightnow --version
 lightnow proxy run --help
 ```
