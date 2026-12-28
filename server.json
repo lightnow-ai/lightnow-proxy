@@ -36,16 +36,10 @@
       "transport": {
         "type": "stdio"
       },
-      "runtimeArguments": [
-        {
-          "type": "named",
-          "name": "--from",
-          "isRequired": true
-        }
-      ],
       "packageArguments": [
         {
           "type": "positional",
+          "valueHint": "script_name",
           "value": "lightnow"
         },
         {
