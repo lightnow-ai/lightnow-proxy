@@ -13,6 +13,14 @@
   ],
   "packageRules": [
     {
+      "description": ["Review regex updates separately with the native inspection engine before merging."],
+      "matchDatasources": ["pypi"],
+      "matchPackageNames": ["regex"],
+      "groupName": null,
+      "groupSlug": null,
+      "automerge": false
+    },
+    {
       "description": [
         "Wait for normal PyPI releases to mature before automated adoption; vulnerability fixes remain immediate."
       ],
