@@ -344,7 +344,7 @@ async def test_managed_profile_filters_actual_inventory_and_denies_before_single
             item = {"alias": "docs", "connection_id": CONNECTION, "assignment_id": ASSIGNMENT, "status": "managed_runtime_required"}
             if request.url.params.get("include") == "secrets":
                 assert request.headers["X-LightNow-Runtime-Capabilities"] == (
-                    "managed-connections.v1,mcp-tool-content.v1,sensitive-data-v20,credential-detectors-v5,personal-record-v1,secret-store.versioned-read.v1")
+                    "managed-connections.v1,mcp-tool-content.v1,sensitive-data-v21,credential-detectors-v6,personal-record-v1,secret-store.versioned-read.v1")
                 assert request.headers["X-LightNow-Runtime-Client"] == CLIENT
                 context = managed_context()
                 contexts.append(context)
@@ -478,8 +478,8 @@ async def test_native_heartbeat_negotiates_owned_client_without_optional_telemet
         assert await router.send_device_heartbeat()
         payload = json.loads(response.calls.last.request.content)
         assert payload["client"]["managed_capabilities"] == [
-            "managed-connections.v1", "mcp-tool-content.v1", "sensitive-data-v20",
-            "credential-detectors-v5", "personal-record-v1", "secret-store.versioned-read.v1"]
+            "managed-connections.v1", "mcp-tool-content.v1", "sensitive-data-v21",
+            "credential-detectors-v6", "personal-record-v1", "secret-store.versioned-read.v1"]
         assert response.calls.last.request.headers["Authorization"].startswith("Bearer ")
         assert router.registry_client.runtime_client_id == CLIENT
         session = UUID(payload["presence_session_id"])

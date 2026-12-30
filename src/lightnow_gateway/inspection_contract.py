@@ -35,8 +35,21 @@ SENSITIVE_V18_CLASSES = (*SENSITIVE_V17_CLASSES, *SENSITIVE_V18_ADDITIONS)
 SENSITIVE_V19_ADDITIONS = ("de_lanr",)
 SENSITIVE_V19_CLASSES = (*SENSITIVE_V18_CLASSES, *SENSITIVE_V19_ADDITIONS)
 SENSITIVE_V20_ADDITIONS = ("de_bsnr",)
-SENSITIVE_CLASSES = (*SENSITIVE_V19_CLASSES, *SENSITIVE_V20_ADDITIONS)
-INSPECTION_CAPABILITY = "sensitive-data-v20"
+SENSITIVE_V20_CLASSES = (*SENSITIVE_V19_CLASSES, *SENSITIVE_V20_ADDITIONS)
+SENSITIVE_V21_ADDITIONS = (
+    "phone_number", "date_of_birth", "postal_address",
+    "ip_address", "location_coordinates", "mac_address",
+    "vehicle_identification_number", "de_license_plate", "source_code",
+    "de_icd10_gm", "medical_record_number", "payment_card_expiry",
+    "ch_qr_reference", "iso11649_reference", "us_bank_account",
+    "us_bank_routing", "uk_utr", "uk_chi",
+    "us_mbi", "us_passport_number", "in_pan",
+    "dk_cpr", "no_fodselsnummer", "cz_rc",
+    "hr_oib", "ro_cnp", "pt_nif",
+    "person_name",
+)
+SENSITIVE_CLASSES = (*SENSITIVE_V20_CLASSES, *SENSITIVE_V21_ADDITIONS)
+INSPECTION_CAPABILITY = "sensitive-data-v21"
 PROVIDER_CREDENTIAL_CLASSES = (
     "credential_anthropic", "credential_google", "credential_bitbucket",
     "credential_paypal", "credential_square", "credential_adyen",
@@ -46,7 +59,13 @@ CREDENTIAL_CLASSES = (
     "credential_openai", "credential_slack", "credential_stripe",
     *PROVIDER_CREDENTIAL_CLASSES,
 )
-CREDENTIAL_DETECTOR_CAPABILITY = "credential-detectors-v5"
+CREDENTIAL_V6_ADDITIONS = (
+    "credential_signed_storage_url", "credential_http_authorization", "credential_session_cookie",
+    "credential_jwt", "credential_otpauth", "credential_npm",
+    "credential_pypi", "credential_de_erezept", "credential_azure_devops",
+    "credential_oauth_callback",
+)
+CREDENTIAL_DETECTOR_CAPABILITY = "credential-detectors-v6"
 DATABASE_URI_DETECTOR_CAPABILITY = "credential-detectors-v2"
 DATABASE_URI_CLASS = "credential_database_uri"
 PRIVATE_JWK_CLASS = "credential_private_jwk"
@@ -54,7 +73,7 @@ CREDENTIAL_ASSIGNMENT_CLASS = "credential_assignment"
 PERSONAL_RECORD_CLASS = "personal_record"
 PERSONAL_RECORD_CAPABILITY = "personal-record-v1"
 CONTENT_CLASSES = (*SENSITIVE_CLASSES, *CREDENTIAL_CLASSES, PERSONAL_RECORD_CLASS, DATABASE_URI_CLASS, PRIVATE_JWK_CLASS,
-                   CREDENTIAL_ASSIGNMENT_CLASS)
+                   CREDENTIAL_ASSIGNMENT_CLASS, *CREDENTIAL_V6_ADDITIONS)
 MAX_SCAN_SECONDS = 5
 MAX_SCAN_STRINGS = 100_000
 
