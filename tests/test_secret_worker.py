@@ -98,7 +98,7 @@ async def test_heartbeat_installs_actual_worker_and_both_runtime_capabilities_wi
         assert await router.send_device_heartbeat()
         await router._secret_worker_task
         await router.registry_client._fetch_profile_servers("default", True)
-    expected = ["managed-connections.v1", "mcp-tool-content.v1", "sensitive-data-v20", "credential-detectors-v5",
+    expected = ["managed-connections.v1", "mcp-tool-content.v1", "sensitive-data-v21", "credential-detectors-v6",
                 "personal-record-v1", "secret-store.versioned-read.v1", "secret-store.operations.v1", "secret-store.oauth.v1"]
     assert json.loads(heartbeat.calls[0].request.content)["client"]["managed_capabilities"] == expected
     assert profile.calls[0].request.headers["X-LightNow-Runtime-Capabilities"] == ",".join(expected)
@@ -259,7 +259,7 @@ async def test_tenant_proxy_registers_versioned_reader_without_installing_a_user
         profile = transport.get(BASE + "/integrations/profiles/default/servers").respond(200, json={"servers": []})
         assert await router.send_device_heartbeat()
         await router.registry_client._fetch_profile_servers("default", True)
-    capabilities = ["managed-connections.v1", "mcp-tool-content.v1", "sensitive-data-v20", "credential-detectors-v5",
+    capabilities = ["managed-connections.v1", "mcp-tool-content.v1", "sensitive-data-v21", "credential-detectors-v6",
                     "personal-record-v1", "secret-store.versioned-read.v1"]
     assert json.loads(heartbeat.calls[0].request.content)["client"]["managed_capabilities"] == capabilities
     assert profile.calls[0].request.headers["X-LightNow-Runtime-Capabilities"] == ",".join(capabilities)
