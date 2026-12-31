@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.0](https://github.com/lightnow-ai/lightnow-proxy/compare/v2.0.2...v2.1.0) (2026-12-31)
+
+
+### Features
+
+* **inspection:** negotiate 100 managed tool data classes ([#139](https://github.com/lightnow-ai/lightnow-proxy/issues/139)) ([63c74c5](https://github.com/lightnow-ai/lightnow-proxy/commit/63c74c59f50f24b6245c6b65ebd9cc95cbdd8550))
+
 ## [2.0.2](https://github.com/lightnow-ai/lightnow-proxy/compare/v2.0.1...v2.0.2) (2026-12-28)
 
 
