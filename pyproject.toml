@@ -39,7 +39,7 @@ dependencies = [
   "protobuf==7.37.0; sys_platform == 'darwin' or sys_platform == 'win32'",
   "grpcio==1.86.1; sys_platform == 'darwin' or sys_platform == 'win32'",
   "xds-protos==1.86.1; sys_platform == 'darwin' or sys_platform == 'win32'",
-  "python-multipart==0.0.34; sys_platform == 'darwin' or sys_platform == 'win32'"
+  "python-multipart==0.0.37; sys_platform == 'darwin' or sys_platform == 'win32'"
 ]
 
 [project.optional-dependencies]
