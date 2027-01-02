@@ -25,12 +25,12 @@
     "id": "1291018077"
   },
   "websiteUrl": "https://docs.lightnow.ai/getting-started/sync-mcp-clients/",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "lightnow-proxy",
-      "version": "2.1.0",
+      "version": "2.1.1",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"
