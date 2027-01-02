@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.1
+
+### Maintenance
+
+* Update the GitHub release action ([#133](https://github.com/lightnow-ai/lightnow-proxy/pull/133)) and the Node.js setup action used in CI ([#137](https://github.com/lightnow-ai/lightnow-proxy/pull/137)). Proxy behavior and configuration are unchanged.
+
 ## [2.1.0](https://github.com/lightnow-ai/lightnow-proxy/compare/v2.0.2...v2.1.0) (2026-12-31)
 
 

@@ -1,6 +1,6 @@
 [project]
 name = "lightnow-proxy"
-version = "2.1.0"
+version = "2.1.1"
 description = "LightNow client for MCP Gateway and AI Gateway"
 readme = "README.md"
 requires-python = ">=3.11"
